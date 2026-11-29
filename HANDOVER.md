@@ -79,9 +79,10 @@ npx --yes wrangler@4 pages deploy .releases/<digest> \
 
 ## 6. 会话与反馈复查任务
 
-- 服务器 DSH 会话目录名：
-  `--home-xuyu-code-Github-01-~6838~5fc3~4ea7~54c1-~7ad9~70b9~6742~9879-planet-hex-atlas--`
-- 原始会话以 `.zstd` 归档在 `/home/xuyu/code/local/planet-hex-atlas-handover/sessions/`，保持 macOS cwd 不改写，供审计与灾难恢复；当前 DSH 版本不支持可靠的跨设备 resume，需在源设备或人工转录后继续。
+- 服务器现有 DSH 工作区使用 `/mnt/Dev/...` 编码目录：
+  `--mnt-Dev-code-Github-01-~6838~5FC3~4EA7~54C1-~7AD9~70B9~6742~9879-planet-hex-atlas--`；
+  迁移初期复制到旧路径编码目录的会话投影已废弃，不作为可恢复会话使用。
+- 原始会话以 `.zstd` 归档在 `/home/xuyu/code/local/planet-hex-atlas-handover/sessions/`，保持 macOS cwd 不改写，供审计与灾难恢复；2026-11-29 复核时从源设备重新采集，并为两个会话生成只读 `transcript.md`，SHA-256 清单见 `manifest.json`（旧清单保留为 `manifest.json.before-2026-11-29-refresh`）。当前 DSH 版本不支持可靠的跨设备 resume，需在源设备或按转录人工继续。
 - 每日反馈复查任务原运行于 macOS DSH：
   - 任务 ID：`schedule-1018d6b6-4b4b-4f02-8936-34c80067295b`
   - 规则：每日 09:00（Asia/Shanghai）
@@ -93,7 +94,7 @@ npx --yes wrangler@4 pages deploy .releases/<digest> \
 
 - 中国标准地图送审仍需外部输入：持测绘资质单位提供的权威几何、审图号及审核意见；站内标准核查状态如实显示三项阻断，且不声称合规。
 - 服务器部署凭据（Cloudflare）需账户所有者登录。
-- 反馈复查任务的服务器端重建尚未执行（见第 5 节）。
+- 反馈复查任务仍由 macOS DSH 调度，并只读访问服务器仓库；服务器端重建为可选项（见第 6、8 节）。
 
 ## 8. 验收清单
 
@@ -108,4 +109,12 @@ npx --yes wrangler@4 pages deploy .releases/<digest> \
 - [ ] 服务器 Cloudflare 登录并完成一次部署演练
 - [x] macOS 反馈复查任务已改为优先通过 SSH 审查服务器权威仓库
 - [ ] （可选）服务器 DSH 重建每日任务后暂停 macOS 任务
+- [x] 2026-11-29 复核：HEAD 与 `origin/main` 一致、工作区干净、116/116 测试通过、会话归档刷新并生成只读转录
 - [ ] 外部权威几何/审图号到位后关闭 3 项地图阻断
+
+## 9. 2026-11-29 移交复核
+
+- 服务器权威仓库 `HEAD` 为 `1a544fd`，与 `origin/main` 一致，工作区干净。
+- 服务器 Node 22.23.5 下 `node --test tests/*.test.mjs`：116 通过 / 0 失败 / 3 跳过。
+- 会话归档刷新：开发会话 12,351,852 B（SHA-256 `a3860e68…`）、反馈复查会话 328,766 B（SHA-256 `88bb1249…`），并新增只读转录；清单已更新。
+- 本次复核不改动代码、数据与线上服务；移交状态维持完成，剩余事项仍为第 7 节所列外部输入与部署凭据。
