@@ -6,7 +6,8 @@
   --hl-green: #23695d;
   --hl-copper: #984525;
   --hl-baseline: #344f78;
-  --hl-sand: #f3e9d9;
+  --hl-observed: var(--hl-baseline);
+  --hl-sand: var(--notice-bg, #f3e9d9);
   color: var(--hl-ink);
   font: 400 0.92rem/1.55 var(--sans, system-ui, sans-serif);
   display: grid;
@@ -56,7 +57,7 @@
 .history-lab .hl-field select, .history-lab .hl-button {
   min-height: 44px;
   padding: 0.35rem 0.65rem;
-  border: 1px solid #aebdb1;
+  border: 1px solid var(--control-border, #aebdb1);
   border-radius: 4px;
   background: var(--hl-paper);
   color: var(--hl-ink);
@@ -90,8 +91,8 @@
 .history-lab .hl-coverage strong { font: 730 1rem/1.3 var(--serif, Georgia, serif); }
 .history-lab .hl-coverage span { font-size: 0.81rem; }
 .history-lab .hl-coverage-chronologicalGap {
-  border-inline: 1px dashed #ad9071;
-  background: repeating-linear-gradient(-45deg, var(--hl-sand), var(--hl-sand) 8px, #f7eee1 8px, #f7eee1 16px);
+  border-inline: 1px dashed var(--notice-edge, #ad9071);
+  background: repeating-linear-gradient(-45deg, var(--hl-sand) 0 8px, var(--notice-badge, #f7eee1) 8px 16px);
 }
 
 .history-lab .hl-section, .history-lab .hl-series-body, .history-lab .hl-backtest, .history-lab .hl-backtest-result {
@@ -159,10 +160,10 @@
 .history-lab .hl-gridline { stroke: #cdd6c9; stroke-width: 1; }
 .history-lab .hl-line { fill: none; stroke: var(--hl-green); stroke-width: 1.5; }
 .history-lab .hl-line.hl-compiled { stroke-dasharray: 4 2; }
-.history-lab .hl-line.hl-observed { stroke: var(--hl-baseline); }
+.history-lab .hl-line.hl-observed { stroke: var(--hl-observed); }
 .history-lab .hl-point { fill: var(--hl-green); cursor: pointer; }
 .history-lab .hl-point.hl-compiled { fill: var(--hl-paper); stroke: var(--hl-green); stroke-width: 1.2; }
-.history-lab .hl-point.hl-observed { fill: var(--hl-baseline); }
+.history-lab .hl-point.hl-observed { fill: var(--hl-observed); }
 .history-lab .hl-point:is(.hl-selected, :hover) { fill: var(--hl-ink); stroke: #f2c281; stroke-width: 3; paint-order: stroke; }
 .history-lab .hl-fit-mark { fill: var(--hl-paper); stroke: var(--hl-copper); stroke-width: 1.5; }
 .history-lab .hl-baseline-mark { fill: none; stroke: var(--hl-baseline); stroke-width: 1.15; }
@@ -177,7 +178,7 @@
 }
 
 .history-lab .hl-key-compiled::before { border: 1px solid var(--hl-green); background: transparent; }
-.history-lab .hl-key-observed::before { border-radius: 0; background: var(--hl-baseline); }
+.history-lab .hl-key-observed::before { border-radius: 0; background: var(--hl-observed); }
 .history-lab .hl-key-fit::before { border: 1px solid var(--hl-copper); background: transparent; }
 .history-lab .hl-key-baseline::before {
   border-radius: 0;
@@ -226,6 +227,21 @@
 .history-lab ul.hl-links { list-style: none; padding: 0; }
 .history-lab .hl-wish { padding-block-end: 0.45rem; }
 
+@media screen and (prefers-color-scheme: dark) {
+  .history-lab {
+    --hl-green: var(--green);
+    --hl-copper: var(--copper);
+    --hl-observed: #9ccff1;
+    --hl-baseline: #c7b4ef;
+  }
+  .history-lab .hl-gridline { stroke: var(--hl-rule); }
+  .history-lab .hl-field select, .history-lab .hl-coverage, .history-lab .hl-backtest,
+  .history-lab .hl-empty, .history-lab tr.hl-missing-row { background: var(--paper); }
+  .history-lab .hl-empty { border-color: var(--hl-rule); }
+  .history-lab .hl-button, .history-lab th { background: var(--wash); }
+  .history-lab .hl-button:not(:disabled):hover, .history-lab tr.hl-selected td { background: var(--selected-bg); }
+}
+
 @media (max-width: 740px) {
   .history-lab .hl-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .history-lab .hl-chart text { font-size: 15px; }
@@ -233,7 +249,7 @@
 
 @media (max-width: 490px) {
   .history-lab .hl-coverage { grid-template-columns: 1fr; }
-  .history-lab .hl-coverage-chronologicalGap { border-inline: 0; border-block: 1px dashed #ad9071; }
+  .history-lab .hl-coverage-chronologicalGap { border-inline: 0; border-block: 1px dashed var(--notice-edge, #ad9071); }
   .history-lab .hl-controls { gap: 0.45rem; }
   .history-lab .hl-field select, .history-lab .hl-button { padding-inline: 0.38rem; }
   .history-lab .hl-chart { padding-inline: 0; }

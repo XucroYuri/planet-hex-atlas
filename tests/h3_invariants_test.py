@@ -27,6 +27,8 @@ def published_cells(atlas, level):
         for cell, _, _, _, _, population, _ in RECORD.iter_unpack(blob[8:]):
             assert cell not in result and h3.get_resolution(cell) == level
             assert math.isfinite(population) and population >= 0
+            if level > 2:
+                assert build.tile_name(*h3.cell_to_latlng(cell)) == name, (cell, name)
             result[cell] = population
     return result
 
@@ -50,6 +52,13 @@ def roundoff_bound(parent, children):
 
 
 def test():
+    for column, edge in enumerate(range(-180, 181, 20)):
+        for delta, expected in [(-math.inf, column - 1), (math.inf, column)]:
+            assert build.tile_name(0, math.nextafter(edge, delta)) == f'4-{expected % 18}'
+        assert build.tile_name(0, edge) == f'4-{column % 18}'
+    for row, edge in enumerate(range(-90, 91, 20)):
+        assert build.tile_name(math.nextafter(edge, -math.inf), 0) == f'{max(0, row - 1)}-9'
+        assert build.tile_name(edge, 0) == f'{min(8, row)}-9'
     atlas = json.loads((DATA / 'atlas.json').read_bytes())
     cells = {level: published_cells(atlas, level) for level in (2, 3, 4)}
     r4 = cells[4]

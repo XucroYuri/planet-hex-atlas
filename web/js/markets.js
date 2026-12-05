@@ -150,7 +150,8 @@ function tradedClose(row) {
 function drawChart(canvas, rows, axis, dateLabel, previous) {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
-  if (!width || !height) return;
+  // A hidden research tab keeps its bitmap until it has a size again.
+  if (!width || !height) return previous;
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   const style = getComputedStyle(canvas);
   const grid = style.getPropertyValue('--market-line').trim();
@@ -629,6 +630,7 @@ export function renderMarkets(host, ctx) {
   const chartAttributes = new MutationObserver(() => { canvasState = undefined; });
   chartAttributes.observe(chart, { attributes: true, attributeFilter: ['width', 'height'] });
   chart.addEventListener('contextrestored', () => { canvasState = undefined; redraw(); }, { signal: abort.signal });
+  window.matchMedia('screen and (prefers-color-scheme: dark)').addEventListener('change', redraw, { signal: abort.signal });
   const resize = new ResizeObserver(redraw);
   resize.observe(chart);
   const dialog = host.closest('dialog');

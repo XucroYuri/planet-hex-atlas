@@ -51,7 +51,10 @@ export const CONTINENTS = Object.fromEntries([
 ].map(name => [name, continentName(name)]));
 export const LANDING_CITIES = ['1850147', '1796236', '5128581', '2643743', '360630', '3448439'];
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-export const wrap = (lon) => ((lon + 180) % 360 + 360) % 360 - 180;
+export function wrap(lon) {
+  const angle = lon % 360;
+  return angle >= 180 ? angle - 360 : angle < -180 ? angle + 360 : angle + 0;
+}
 export const near = (lon, center) => center + wrap(lon - center);
 const compact = numberFormat({ notation: 'compact', maximumFractionDigits: 1 });
 const decimal = numberFormat({ maximumFractionDigits: 2 });
@@ -127,8 +130,14 @@ export function unpack(buffer) {
   });
 }
 
+function tileBand(value, origin, last) {
+  const index = clamp(Math.floor((value - origin) / 20), 0, last);
+  // Adding the offset can round an immediately preceding float onto the edge.
+  return index > 0 && value < origin + 20 * index ? index - 1 : index;
+}
+
 export function tileKey(lat, lon) {
-  return `${clamp(Math.floor((lat + 90) / 20), 0, 8)}-${Math.floor((wrap(lon) + 180) / 20)}`;
+  return `${tileBand(lat, -90, 8)}-${tileBand(wrap(lon), -180, 17)}`;
 }
 
 export function cellValue(cell, lens) {

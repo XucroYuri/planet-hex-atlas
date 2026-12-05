@@ -195,16 +195,29 @@ test('longitude wrapping and nearest aliases are periodic across representable t
 
 test('20-degree tiles own their lower edges with the poles clamped and the dateline wrapped', () => {
   const step = 2 ** -10;
+  function adjacent(value, up) {
+    if (value === 0) return up ? Number.MIN_VALUE : -Number.MIN_VALUE;
+    const f = new Float64Array([value]);
+    const bits = new BigUint64Array(f.buffer);
+    bits[0] += (value > 0) === up ? 1n : -1n;
+    return f[0];
+  }
   for (let col = 0; col < 18; col++) {
     const edge = -180 + 20 * col;
     assert.equal(tileKey(0, edge - step), `4-${(col + 17) % 18}`);
     assert.equal(tileKey(0, edge), `4-${col}`);
     assert.equal(tileKey(0, edge + step), `4-${col}`);
+    assert.equal(tileKey(0, adjacent(edge, false)), `4-${(col + 17) % 18}`);
+    assert.equal(tileKey(0, adjacent(edge, true)), `4-${col}`);
   }
   assert.equal(tileKey(0, 180), '4-0');
+  assert.equal(tileKey(0, adjacent(180, false)), '4-17');
+  assert.equal(tileKey(0, adjacent(180, true)), '4-0');
   for (let row = 0; row < 9; row++) {
     const edge = -90 + 20 * row;
     if (row > 0) assert.equal(tileKey(edge - step, 0), `${row - 1}-9`);
+    assert.equal(tileKey(adjacent(edge, false), 0), `${Math.max(0, row - 1)}-9`);
+    assert.equal(tileKey(adjacent(edge, true), 0), `${row}-9`);
     assert.equal(tileKey(edge, 0), `${row}-9`);
     assert.equal(tileKey(edge + step, 0), `${row}-9`);
   }

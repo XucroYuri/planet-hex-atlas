@@ -1,12 +1,14 @@
 .oa-council {
-  --council-ink: #153e47;
-  --council-paper: #faf9f0;
-  --council-sheet: #fffef8;
-  --council-muted: #50645e;
-  --council-rule: #cbd7ce;
-  --council-wash: #edf1e8;
-  --council-green: #226558;
-  --council-copper: #90492e;
+  --council-ink: light-dark(#153e47, var(--ink, #edf4ef));
+  --council-paper: light-dark(#faf9f0, var(--paper, #10242b));
+  --council-sheet: light-dark(#fffef8, var(--sheet, #18343c));
+  --council-muted: light-dark(#50645e, var(--muted, #b7c9c4));
+  --council-rule: light-dark(#cbd7ce, var(--line, #516a6d));
+  --council-wash: light-dark(#edf1e8, var(--wash, #24454d));
+  --council-green: light-dark(#226558, var(--green, #80d8bd));
+  --council-copper: light-dark(#90492e, var(--copper, #ffd18b));
+  --council-control: light-dark(#839b90, var(--control-border, #789699));
+  --council-primary: light-dark(var(--council-ink), var(--council-green));
   --council-number: ui-monospace, "SF Mono", Consolas, monospace;
   container: council / inline-size;
   display: grid;
@@ -41,7 +43,7 @@
 .oa-council :where(button, input, select) {
   min-height: 44px;
   max-width: 100%;
-  border: 1px solid #839b90;
+  border: 1px solid var(--council-control);
   border-radius: 5px;
   padding: 7px 10px;
   color: inherit;
@@ -71,13 +73,24 @@
 }
 
 .oa-council .council-primary {
-  border-color: var(--council-ink);
-  background: var(--council-ink);
+  border-color: var(--council-primary);
+  background: var(--council-primary);
   color: var(--council-sheet);
 }
 
 .oa-council .council-primary:hover:not(:disabled) {
-  background: var(--council-green);
+  background: light-dark(var(--council-green), var(--council-ink));
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  .oa-council { color-scheme: dark; }
+
+  .oa-council button:disabled {
+    border-color: var(--council-rule);
+    background: var(--council-wash);
+    color: var(--council-muted);
+    opacity: 1;
+  }
 }
 
 .oa-council label {
@@ -102,13 +115,13 @@
   gap: 12px 20px;
   padding: clamp(15px, 2.4vw, 24px);
   border-radius: 8px;
-  background: var(--council-ink);
-  color: var(--council-paper);
+  background: light-dark(var(--council-ink), var(--council-wash));
+  color: light-dark(var(--council-paper), var(--council-ink));
 }
 
 .oa-council .council-clock {
   padding: 4px 9px;
-  border: 1px solid #a5b9b1;
+  border: 1px solid light-dark(#a5b9b1, var(--council-control));
   border-radius: 4px;
   white-space: nowrap;
 }

@@ -127,12 +127,12 @@ function renderLegend(classifier, lens) {
     else if (index === visible.length - 1) text = `≥ ${esc(label(entry.from))}`;
     else text = joinRange(entry.from, entry.to);
     const share = classifier.total ? entry.count / classifier.total : 0;
-    return `<li class="legend-class${entry.count ? '' : ' legend-empty'}" title="${text} · ${formatPercent(share * 100)} · ${htmlText('{n} 个', { n: formatCount(entry.count) })}"><i style="--key:${entry.color}"></i><span class="legend-range">${text}</span><span class="legend-share" aria-hidden="true"><b style="--share:${(entry.count / maxShare * 100).toFixed(1)}%;--key:${entry.color}"></b></span></li>`;
+    return `<li class="legend-class${entry.count ? '' : ' legend-empty'}" title="${text} · ${formatPercent(share * 100)} · ${htmlText('{n} 个', { n: formatCount(entry.count) })}"><i style="--key:${entry.color}"></i><span class="legend-range">${text}</span>${entry.count ? `<span class="legend-share" aria-hidden="true"><b style="--share:${(entry.count / maxShare * 100).toFixed(1)}%;--key:${entry.color}"></b></span>` : `<span class="legend-count">${htmlText('{n} 个', { n: formatCount(0) })}</span>`}</li>`;
   }).join('');
   const missing = classifier.missing;
   legend.innerHTML = `<div class="legend-title">${esc(lens.name + suffix)}</div>
     <div class="legend-method">${htmlText('{method} · {n} 级', { method: methodLabel(classifier.method), n: formatCount(classifier.entries.length) })}${classifier.transform === 'log' ? ' · ' + htmlText('对数轴') : ''}</div>
-    <ul class="legend-classes">${classes}${missing ? `<li class="legend-class legend-missing"><i></i><span class="legend-range">${htmlText('缺失 {n}', { n: formatCount(missing) })}</span><span class="legend-share" aria-hidden="true"></span></li>` : ''}</ul>
+    <ul class="legend-classes">${classes}${missing ? `<li class="legend-class legend-missing"><i style="--key:${classifier.missingColor}"></i><span class="legend-range">${htmlText('缺失 {n}', { n: formatCount(missing) })}</span><span class="legend-share" aria-hidden="true"></span></li>` : ''}</ul>
     ${lens.code ? `<div class="legend-sub"><span>${htmlText('{count}/{total} 地域有数据', {
       count: formatCount(classifier.total), total: formatCount(atlas.countries.length),
     })}</span><span>${htmlText('2–98% 截尾分级')}</span></div>` : `<div class="legend-sub"><span>${htmlText('按当前视图抽样标定')}</span><span>${htmlText('2–98% 截尾分级')}</span></div>`}`;

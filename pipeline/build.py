@@ -6,6 +6,7 @@ import io
 import json
 import math
 import struct
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
 from zipfile import ZipFile
@@ -284,7 +285,9 @@ def group(ids, population, country, biome, elevation, land, area, level):
 
 
 def tile_name(lat, lon):
-    return f"{int(min(8, (lat+90)//20))}-{int(((lon+180)%360)//20)}"
+    angle = math.remainder(lon, 360)
+    column = bisect_right(range(-160, 180, 20), -180 if angle == 180 else angle)
+    return f"{bisect_right(range(-70, 90, 20), lat)}-{column}"
 
 
 def pack_tiles(cache, output, elevation_raster, land_raster, biome_raster, geometry):

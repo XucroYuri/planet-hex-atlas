@@ -1,12 +1,14 @@
 .orbis-explorer {
-  --oe-ink: #153e47;
-  --oe-paper: #faf9f0;
-  --oe-surface: #fefdf7;
-  --oe-teal: #28796d;
-  --oe-copper: #b76a3e;
-  --oe-muted: #496464;
-  --oe-line: #cbd6cc;
-  --oe-tint: #e8efe6;
+  --oe-ink: light-dark(#153e47, var(--ink, #edf4ef));
+  --oe-paper: light-dark(#faf9f0, var(--paper, #10242b));
+  --oe-surface: light-dark(#fefdf7, var(--sheet, #18343c));
+  --oe-teal: light-dark(#28796d, var(--green, #80d8bd));
+  --oe-copper: light-dark(#b76a3e, var(--copper, #ffd18b));
+  --oe-muted: light-dark(#496464, var(--muted, #b7c9c4));
+  --oe-line: light-dark(#cbd6cc, var(--line, #516a6d));
+  --oe-tint: light-dark(#e8efe6, var(--wash, #24454d));
+  --oe-control: light-dark(var(--oe-line), var(--control-border, #789699));
+  --oe-primary: light-dark(var(--oe-ink), var(--oe-teal));
   container: orbis-explorer / inline-size;
   display: grid;
   gap: 0.75rem;
@@ -45,7 +47,7 @@
   min-block-size: 2.75rem;
   margin: 0;
   padding: 0.35rem 0.65rem;
-  border: 1px solid var(--oe-line);
+  border: 1px solid var(--oe-control);
   border-radius: 0.38rem;
   background: var(--oe-surface);
   color: var(--oe-ink);
@@ -63,7 +65,7 @@
 
 .orbis-explorer button:not(:disabled):hover {
   border-color: var(--oe-teal);
-  background: var(--oe-tint);
+  background: var(--oe-selection-bg, var(--oe-tint));
 }
 
 .orbis-explorer a {
@@ -127,14 +129,25 @@
 }
 
 .orbis-explorer .oe-button-primary {
-  border-color: var(--oe-ink);
-  background: var(--oe-ink);
+  border-color: var(--oe-primary);
+  background: var(--oe-primary);
   color: var(--oe-paper);
 }
 
 .orbis-explorer .oe-button-primary:not(:disabled):hover {
   border-color: var(--oe-teal);
-  background: var(--oe-teal);
+  background: light-dark(var(--oe-teal), var(--oe-ink));
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  .orbis-explorer { color-scheme: dark; }
+
+  .orbis-explorer :where(button, select):disabled {
+    border-color: var(--oe-line);
+    background: var(--oe-tint);
+    color: var(--oe-muted);
+    opacity: 1;
+  }
 }
 
 .orbis-explorer .oe-overview {
@@ -299,7 +312,7 @@
   border: 1px solid var(--oe-line);
   border-radius: 0.38rem;
   background: var(--oe-surface);
-  scrollbar-color: var(--oe-line) var(--oe-paper);
+  scrollbar-color: var(--oe-control) var(--oe-paper);
   scroll-padding-block-start: 3.5rem;
 }
 
@@ -374,7 +387,9 @@
 
 .orbis-explorer .oe-country[aria-pressed="true"],
 .orbis-explorer .oe-current-year {
-  background: var(--oe-tint);
+  --oe-selection-bg: light-dark(var(--oe-tint), var(--selected-bg, #28564f));
+  background: var(--oe-selection-bg);
+  color: light-dark(var(--oe-ink), var(--selected-edge, var(--oe-teal)));
   font-weight: 750;
 }
 
