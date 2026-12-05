@@ -39,12 +39,14 @@ def main(url):
         page.reload(wait_until='networkidle')
         expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=60000)
         manifest = page.evaluate('async () => (await (await fetch("/release.json", {cache: "no-store"})).json())')
-        current, previous = manifest['snapshot'], manifest['previous']
-        assert len(current) == 16 and len(previous) == 16
+        current, previous = manifest['snapshot'], manifest.get('previous')
+        assert len(current) == 16 and (previous is None or len(previous) == 16)
+        obsolete = ['00000000000000aa', '00000000000000bb']
+        seeded_digests = obsolete + ([previous] if previous else [])
         # Bring the current release into the cache, then seed one published and two obsolete releases.
         page.goto(f'{url}#region=CHN&year=2024', wait_until='networkidle')
         expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=60000)
-        seeded = page.evaluate(SEED, ['00000000000000aa', previous, '00000000000000bb'])
+        seeded = page.evaluate(SEED, seeded_digests)
         keys = cache_keys(page)
         release_keys = [path for paths in keys.values() for path in paths if path.startswith('/r/')]
         assert any(path.startswith(f'/r/{current}/') for path in release_keys), 'current release was not cached'
@@ -62,7 +64,8 @@ def main(url):
         release_keys = [path for paths in keys.values() for path in paths if path.startswith('/r/')]
         assert not any('00000000000000aa' in path or '00000000000000bb' in path for path in release_keys), release_keys[:5]
         assert any(path.startswith(f'/r/{current}/') for path in release_keys), 'cleanup removed the current release'
-        assert any(path.startswith(f'/r/{previous}/') for path in release_keys), 'cleanup removed the published previous release'
+        if previous:
+            assert any(path.startswith(f'/r/{previous}/') for path in release_keys), 'cleanup removed the published previous release'
         assert seeded['name'] in keys
         browser.close()
         print('Obsolete releases were pruned while the current and published previous releases stayed cached.')

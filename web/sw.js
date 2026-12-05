@@ -17,8 +17,10 @@ async function pruneReleases() {
     const response = await fetch('/release.json', { cache: 'no-store' });
     if (!response.ok) return;
     const { snapshot, previous } = await response.json();
-    if (!RELEASE.test(`/r/${snapshot}/`) || !RELEASE.test(`/r/${previous}/`)) return;
-    published = new Set([snapshot, previous]);
+    if (typeof snapshot !== 'string' || !RELEASE.test(`/r/${snapshot}/`)) return;
+    // The first deploy of a project has no previous release; otherwise both entries must be plausible.
+    if (previous != null && (typeof previous !== 'string' || !RELEASE.test(`/r/${previous}/`))) return;
+    published = new Set(previous == null ? [snapshot] : [snapshot, previous]);
   } catch { return; }
   const first = await cache.match(FIRST_SHELL).catch(() => undefined);
   if (first) {

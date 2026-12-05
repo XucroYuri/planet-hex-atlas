@@ -245,7 +245,8 @@ test('a failed or implausible release manifest never deletes cached releases', a
     new Response('', { status: 404 }),
     new Response('not json', { status: 200 }),
     Response.json({ snapshot: 'short', previous: digest(2) }),
-    Response.json({ snapshot: digest(1) }),
+    Response.json({ previous: digest(2) }),
+    Response.json({ snapshot: digest(1), previous: 'short' }),
   ];
   for (const manifest of manifests) {
     const worker = serviceWorker();
