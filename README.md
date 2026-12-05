@@ -84,7 +84,7 @@ PYTHONPATH=. uv run python tests/china_source_audit_test.py
 每次推送 `main` 会在 GitHub Actions 运行两组校验：
 
 ```bash
-npm test                # Node 单元测试、数据一致性、i18n 词表（116+ 项）
+npm test                # Node 单元测试、数据一致性、i18n 词表（201 项）
 npm run verify:pipeline # 发布隔离/URL 规则 + 中国数据来源核查
 ```
 
@@ -93,6 +93,9 @@ npm run verify:pipeline # 发布隔离/URL 规则 + 中国数据来源核查
 ```bash
 uv run --with playwright python tests/browser_smoke.py https://earth.xuyu.net/
 uv run --with playwright python tests/a11y.browser.py https://earth.xuyu.net/
+# 对打包快照运行全部交互回归（含年份回放、离线缓存清理、多语词包），共 43 项
+uv run tests/run_browser_checks.py "$release_dir"
+uv run tests/first-visit-offline.browser.py "$release_dir"
 ```
 
 ## 运行、重建和发布
@@ -117,11 +120,14 @@ npm --prefix mcp test
 uv run tests/browser_smoke.py http://127.0.0.1:8000/
 ```
 
-发布使用内容寻址快照。保留上次生产发布的打包目录，构建器会将该版资源连同新版本一起发布，方便仍开着旧页面的用户继续浏览。登录项目的 Cloudflare 账户后，部署已验收的快照目录。
+发布使用内容寻址快照。保留上次生产发布的打包目录，构建器会将该版资源连同新版本一起发布，方便仍开着旧页面的用户继续浏览。浏览器端的 Service Worker 只保留服务端仍在发布的当前版与上一版，以及首访备用页实际依赖的版本，其余旧版本会在激活或根导航时清理，避免长期使用后占满存储配额。
+
+部署已验收的快照目录需要登录项目的 Cloudflare 账户，或提供具备 Pages 编辑权限的 `CLOUDFLARE_API_TOKEN`；没有凭据时命令会直接失败，不会留下半成品发布。
 
 ```sh
 release_dir=$(uv run --frozen python pipeline/package_site.py)
-npx wrangler@4 pages deploy "$release_dir" --project-name planet-hex-atlas --branch main
+npx wrangler@4 pages deploy "$release_dir" --project-name planet-hex-atlas \
+  --branch main --commit-hash "$(git rev-parse HEAD)"
 ```
 
 H3 瓦片头包含 `HXA1` 和小端 uint32 记录数。每条记录 20 字节，依次为 H3 uint64、高程 int16、地域 uint16、生态带 uint8、陆地比例 uint8、人口 float32、保留 uint16。比例除以 255 恢复到 0–1。R3/R4 按格心所在的 20° 瓦片按需加载，R2 全景一次读取。
