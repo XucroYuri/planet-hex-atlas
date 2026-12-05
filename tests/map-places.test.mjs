@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { near } from '../web/js/data.js';
-import { placesInView } from '../web/js/map.js';
+import { AtlasMap, placesInView } from '../web/js/map.js';
 
 const read = name => JSON.parse(readFileSync(new URL(`../web/data/${name}.json`, import.meta.url)));
 const cities = read('cities');
@@ -10,6 +10,22 @@ const sites = [...read('sites'), ...read('heritage-points')];
 const boundarySites = [-90, -88, -2, 0, 2, 88, 90].flatMap(lat =>
   [-180, -178, -2, 0, 2, 178, 180].flatMap(lon => [-1e-12, 0, 1e-12].flatMap(offset =>
     lon + offset >= -180 && lon + offset <= 180 ? [[null, 0, '', '', lat, lon + offset]] : [])));
+test('pointer selection matches the nearest visible marker including circular edges and last-drawn ties', () => {
+  const hits = [{x: 6, y: 8, radius: 10}, {x: -6, y: -8, radius: 10}, {x: 10, y: 0, radius: 10}];
+  const map = { hits };
+  assert.equal(AtlasMap.prototype.markAt.call(map, 0, 0), hits[2]);
+  for (let i = 0; i < 128; i++) hits.push({x: (i * 71 % 101) / 2, y: (i * 53 % 139) / 2, radius: [4, 7.5, 10][i % 3]});
+  const points = hits.flatMap(({x, y, radius}) => [[x, y], [x + radius, y], [x - radius, y], [x, y + radius], [x + radius, y + radius]]);
+  for (const [x, y] of [...points, [NaN, 0], [Infinity, 0], [-1000, -1000]]) {
+    let expected, nearest = Infinity;
+    for (const hit of hits) {
+      const distance = Math.hypot(x - hit.x, y - hit.y);
+      if (distance <= hit.radius && distance <= nearest) { expected = hit; nearest = distance; }
+    }
+    assert.equal(AtlasMap.prototype.markAt.call(map, x, y), expected);
+  }
+});
+
 const inside = (place, { camera: { lat, lon, scale }, width, height }) => {
   const x = width / 2 + (near(place[5], lon) - lon) * scale;
   const y = height / 2 - (place[4] - lat) * scale;

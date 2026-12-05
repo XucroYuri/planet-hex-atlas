@@ -666,7 +666,9 @@ export class AtlasMap {
     let closest;
     let least = Infinity;
     for (const hit of this.hits) {
-      const distance = Math.hypot(x - hit.x, y - hit.y);
+      const dx = x - hit.x, dy = y - hit.y;
+      if (Math.abs(dx) > hit.radius || Math.abs(dy) > hit.radius) continue;
+      const distance = Math.hypot(dx, dy);
       if (distance <= hit.radius && distance <= least) { closest = hit; least = distance; }
     }
     return closest;
