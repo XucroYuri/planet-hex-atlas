@@ -168,16 +168,20 @@ def check_export_order(page):
 
     # An older encoder can finish before or after the newer copy, and still downloads its image.
     for clipboard_finished in (True, False):
+        page.reload(wait_until='networkidle')
+        expect(live_status(page)).to_be_empty()
         export = pending_export(page)
         latest = pending_share(page)
         if clipboard_finished:
             latest.evaluate('p => p.allow()')
-        expect_message(page, copied)
+            expect_message(page, copied)
+        else:
+            expect(live_status(page)).to_be_empty()
         feedback = watch_feedback(page)
         with page.expect_download() as downloaded:
             export.evaluate('p => p.finish()')
         check_png(page, downloaded.value)
-        expect_message(page, copied)
+        expect(live_status(page)).to_have_text(copied if clipboard_finished else '')
         expect(page.locator('#share')).to_be_focused()
         changes = feedback.json_value()
         assert not any(changes.values()), changes
@@ -186,6 +190,39 @@ def check_export_order(page):
             expect(page.locator('#overlay input[readonly]')).to_be_focused()
             page.keyboard.press('Escape')
             expect(page.locator('#share')).to_be_focused()
+
+
+def check_map_loading_order(page, url):
+    held = []
+    page.route('**/data/sites.json', lambda route: held.append(route))
+    open_map(page, url, 'en')
+    page.locator('#lens-button').click()
+    with page.expect_request('**/data/sites.json'):
+        page.locator('[data-site="0"]').check()
+    page.keyboard.press('Escape')
+    sharing = pending_share(page)
+    with page.expect_response('**/data/sites.json'):
+        held.pop().fulfill(status=404, body='')
+    page.wait_for_load_state('networkidle')
+    sharing.evaluate('p => p.allow()')
+    expect_message(page, MESSAGES['en'][0])
+
+    overview = []
+    page.route('**/data/overview.json', lambda route: overview.append(route))
+    page.goto(url + '?lang=en&from=share#region=USA', wait_until='domcontentloaded')
+    expect(page.locator('#workspace')).to_have_attribute('data-boot', 'interactive')
+    sharing = pending_share(page)
+    if not overview:
+        page.wait_for_event('request', predicate=lambda r: r.url.endswith('/data/overview.json'))
+    with page.expect_response('**/data/overview.json'):
+        for route in overview:
+            route.continue_()
+    expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=30000)
+    expect(page.locator('#share')).to_be_focused()
+    sharing.evaluate('p => p.deny()')
+    expect(page.locator('#overlay input[readonly]')).to_be_focused()
+    expect(page.locator('#overlay input[readonly]')).to_have_value(sharing.evaluate('p => p.url'))
+    page.keyboard.press('Escape')
 
 
 def watch_transition(toast, showing):
@@ -324,11 +361,22 @@ def main(url):
                     check_share_order(page)
                     open_map(page, url, language)
                     check_export_order(page)
+                    check_map_loading_order(page, url)
+                    page.unroute('**/data/overview.json')
+                    page.unroute('**/data/sites.json')
                     print('Overlapping clipboard writes, manual copy, and PNG downloads passed.', flush=True)
                     open_map(page, url, language)
                 expect(page.locator('html')).to_have_css('direction', 'rtl' if language == 'ar' else 'ltr')
                 expect(page.locator('html')).to_have_css('color-scheme', scheme)
                 check_lifecycle(page, language, reduced)
+                if width < 480:
+                    page.goto(url + f'?lang={language}#region=USA', wait_until='networkidle')
+                    expect(page.locator('#view-selection')).to_be_visible()
+                    page.locator('#share').press('Enter')
+                    toast = page.locator('#map-toast')
+                    expect(toast).to_have_css('opacity', '1')
+                    assert toast.bounding_box()['y'] >= page.locator('#view-selection').evaluate('el => el.getBoundingClientRect().bottom')
+                    click_through(page, toast)
                 assert not errors, errors
                 page.close()
                 print(f'{width}px {language} {scheme}, {motion}: feedback lifecycle passed.', flush=True)

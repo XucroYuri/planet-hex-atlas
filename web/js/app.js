@@ -208,8 +208,14 @@ function summarizeMap(camera, level) {
   $('scale-indicator').textContent = `H3 R${level} · \u2068${formatDistance(TILE_KM[level])}\u2069`;
 }
 
+function captureMapProblem() {
+  const action = latestMapAction;
+  return message => { if (action === latestMapAction) notify(message); };
+}
+
 async function loadSites() {
   if (!sitePromise) {
+    const report = captureMapProblem();
     if (state.sitesFailed) {
       state.sitesFailed = false;
       if (state.selection?.type === 'city') render();
@@ -225,7 +231,7 @@ async function loadSites() {
       sitePromise = null;
       state.sitesFailed = true;
       if (state.selection?.type === 'city') render();
-      notify(msg('设施数据加载失败。可再次打开设施图层。'));
+      report(msg('设施数据加载失败。可再次打开设施图层。'));
       return [];
     });
   }
@@ -250,11 +256,12 @@ function loadCities() {
 
 function loadDetails() {
   if (!detailPromise) {
+    const report = captureMapProblem();
     detailPromise = Promise.all([load('outlines.json'), load('water.json'), loadCities()]).then(([outlines,water]) => {
       map.setGeography(outlines,water); map.detailsReady = true;
     }).catch((error) => {
       detailPromise = null; map.detailRequested = false;
-      notify(t('地图细节加载失败，请缩放重试。','Map details could not be loaded. Zoom to retry.'));
+      report(t('地图细节加载失败，请缩放重试。','Map details could not be loaded. Zoom to retry.'));
       throw error;
     });
   }
@@ -310,8 +317,10 @@ let hoverDismissed = false;
 
 function showHover(x, y, label, description, target) {
   const tip = $('map-tooltip');
-  if (target !== hoverTarget) hoverDismissed = false;
-  hoverTarget = target;
+  if (target !== hoverTarget && (target !== undefined || !map?.pointers.size)) {
+    hoverDismissed = false;
+    hoverTarget = target;
+  }
   tip.hidden = !label || hoverDismissed;
   if (tip.hidden) return;
   const left = clamp(x + 12, 8, Math.max(8, map.width - 225));
@@ -680,13 +689,12 @@ async function share() {
   const url = mapLink();
   const revision = latestMapAction = ++feedbackRevision;
   const prior = dialogRequest;
-  const position = navigationRevision;
   const trigger = document.activeElement;
   try {
     await navigator.clipboard.writeText(url);
     if (!dialog.open && dialogRequest === prior) notify(msg('当前地图链接已复制'), revision);
   } catch {
-    if (revision !== latestMapAction || dialog.open || dialogRequest !== prior || navigationRevision !== position || document.activeElement !== trigger) return;
+    if (revision !== latestMapAction || dialog.open || dialogRequest !== prior || document.activeElement !== trigger) return;
     prior?.abort();
     dialogRequest = new AbortController();
     focusBeforeDialog = document.activeElement;
@@ -902,7 +910,8 @@ async function init() {
     lenses = [...LOCAL_LENSES, ...atlas.metrics];
     state.year = atlas.year;
     observations = createObservationStore(load, atlas.years[0], atlas.years.at(-1));
-    map = new AtlasMap(canvas, atlas, summarizeMap, setSelection, showHover, notify);
+    map = new AtlasMap(canvas, atlas, summarizeMap, setSelection, showHover, captureMapProblem());
+    map.captureProblem = captureMapProblem;
     map.onDetailNeeded = loadDetails;
     map.onScale = (classifier) => renderLegend(classifier, state.lens);
     renderLenses();

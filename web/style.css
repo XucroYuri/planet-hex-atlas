@@ -296,6 +296,7 @@ kbd { font: 12px var(--mono); border: 1px solid var(--rule-edge, #c8d1c5); borde
 @media (max-width: 480px) {
   .lens-grid button, .quick-list button { min-height: 44px; }
   .map-toast { top: 68px; }
+  .map-pane:has(#view-selection:not([hidden])) .map-toast { top: 116px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, dialog::backdrop { scroll-behavior: auto !important; transition: none !important; animation: none !important; }

@@ -71,6 +71,7 @@ def main(url):
         query.fill('Palo Alto')
         issues = page.locator('.search-issues [role=status]')
         expect(issues).to_contain_text('City index unavailable')
+        expect(issues).to_contain_text('Heritage', ignore_case=True)
         retry = page.locator('.search-issues button')
         expect(retry).to_be_visible()
         retry.focus()
@@ -80,6 +81,8 @@ def main(url):
         expect(page.locator('[data-action="search-city"][data-value="5380748"]')).to_be_visible(timeout=30000)
         expect(retry).to_be_hidden()
         expect(issues).to_be_empty()
+        query.fill('Taj Mahal')
+        expect(page.locator('[data-action="search-heritage"]').first).to_contain_text('Taj Mahal')
         browser.close()
         print('Search preserves its city catalog and recovers failed directories in place.')
 
