@@ -22,6 +22,12 @@ def main(url, engine):
         expect(page.locator('[data-view="explorer"]')).to_have_text('தரவு ஆய்வு')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
+        page.goto(url + '?lang=ta#mode=space', wait_until='domcontentloaded')
+        expect(page.locator('[data-light]')).to_contain_text('ஒளியாண்டு')
+        expect(page.locator('[name="space-body"] option[value="mercury"]')).to_have_text('புதன்')
+        page.goto(url + '?lang=sw', wait_until='networkidle')
+        expect(page.locator('#inspector')).to_contain_text('Makadirio ya matumizi ya utafiti na maendeleo')
+
         page.route('**/history/sources.json', lambda route: route.fulfill(status=404), times=1)
         page.goto(url + '?lang=de#mode=coverage', wait_until='domcontentloaded')
         panel = page.get_by_role('tabpanel')

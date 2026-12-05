@@ -1,4 +1,5 @@
 """Check generated language packs and the build-time response to translation loops."""
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -18,6 +19,11 @@ def test():
             loop = unit * count
             assert checked_translation('Retry', loop) == 'Retry'
             assert checked_translation(loop, loop) == loop
+    swahili_loop = 'Utafiti wa ' * 5 + 'Utafiti'
+    assert checked_translation('Estimated R&D spend', swahili_loop) == 'Estimated R&D spend'
+    message = {'推进 {years} 年': 'Advance {years} years'}
+    for bad in [None, 'WEB ' * 16]:
+        assert compiled_entries('de', message, {'Advance': 'Weiter', 'years': bad}, {}) == message
     for valid in ['{year}–{last}', '{name} ({unit})', '{type}: {count}', '0' * 60, '─' * 60, 'GDP × 10 / km²']:
         assert checked_translation('label', valid) == valid
     source = {'{n} 个值': '{n} values', '重试': 'Retry'}
@@ -34,6 +40,10 @@ def test():
         pack = json.loads(path.read_bytes())
         locale = pack['locale']
         vocabulary = base | studio if locale in EXTRA else studio
+        if locale in EXTRA:
+            assert list(pack['entries']) == list(vocabulary), (locale, 'generated key order')
+            assert pack['englishHash'] == hashlib.sha256(json.dumps(vocabulary, sort_keys=True).encode()).hexdigest()
+            assert path.read_text() == json.dumps(pack, ensure_ascii=False, separators=(',', ':')) + '\n'
         for key, value in overrides.get(locale, {}).items():
             assert key in vocabulary and pack['entries'].get(key) == value, (locale, key)
             assert sorted(TOKENS.findall(value)) == sorted(TOKENS.findall(vocabulary[key])), (locale, key)

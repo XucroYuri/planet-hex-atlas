@@ -38,13 +38,17 @@ QUOTED = r'''(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")'''
 PAIR = re.compile(fr'(?P<zh>{QUOTED})\s*,\s*(?:en\s*:\s*)?(?P<en>{QUOTED})')
 HAN = re.compile(r'[\u3400-\u9fff]')
 TOKENS = re.compile(r'(\{[A-Za-z][A-Za-z0-9_]*\})')
-REPEATED_PHRASE = re.compile(r'(.{1,48}?)\1{5,}')
+REPEATED_PHRASE = re.compile(r'(.{1,48}?)\1{4,}')
 
 
 def checked_translation(english, value):
     """Fall back on a model loop, preserving repeats present in the source and non-word notation."""
     for match in REPEATED_PHRASE.finditer(value):
-        if len(match[0]) >= 20 and any(c.isalpha() for c in match[1]) and match[0] not in english:
+        repeated, unit = match[0], match[1]
+        if len(repeated) < 20 or repeated in english or not any(c.isalpha() for c in unit):
+            continue
+        tail = value[match.end():].rstrip(' .。…!?')
+        if len(repeated) >= 6 * len(unit) or (len(tail) >= 2 and unit.startswith(tail)):
             return english
     return value
 
@@ -114,6 +118,10 @@ def compiled_entries(language, rows, cache, overrides, traditional=None):
                 text = part.strip()
                 if TOKENS.fullmatch(part) or text not in cache:
                     pieces.append(part)
+                elif cache[text] is None or checked_translation(text, cache[text]) != cache[text]:
+                    # A rejected model fragment invalidates the whole message, including around placeholders.
+                    pieces = [en]
+                    break
                 else:
                     pieces.append((' ' if part.startswith(' ') else '') + cache[text] + (' ' if part.endswith(' ') else ''))
             value = checked_translation(en, ''.join(pieces))
@@ -141,7 +149,7 @@ def translate(model, spm, language, strings, cache):
         for text,item in zip(batch,result,strict=True):
             pieces=item.hypotheses[0]
             translated=spm.decode(pieces[1:] if pieces[:1]==target else pieces).strip()
-            cache[text]=checked_translation(text, translated) if translated else text
+            cache[text] = translated if translated and checked_translation(text, translated) == translated else None
 
 
 def main():

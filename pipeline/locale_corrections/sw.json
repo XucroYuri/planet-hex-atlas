@@ -1,5 +1,7 @@
 {
   "接下来 {years} 年的门槛减 {relief} 点，邻圈摘要延 {delay} 年公布。": "Kwa miaka {years} ijayo, viwango vya chini vinapunguzwa kwa pointi {relief}. Muhtasari wa kundi jirani utachapishwa baada ya kuchelewa kwa miaka {delay}.",
   "两种方法的留后 MAPE 接近（拟合 {model}，基线 {baseline}），差异不足以支持模型偏好。": "Kwa data iliyotengwa kwa majaribio, MAPE za mbinu hizi zinakaribiana ({model} kwa modeli iliyokadiriwa na {baseline} kwa mbinu ya msingi). Tofauti hiyo haitoshi kupendelea mojawapo.",
-  "城镇调查失业率": "Kiwango cha ukosefu wa ajira mijini kulingana na utafiti"
+  "城镇调查失业率": "Kiwango cha ukosefu wa ajira mijini kulingana na utafiti",
+  "科学 · 研发支出估算": "Sayansi · Makadirio ya matumizi ya utafiti na maendeleo",
+  "已从相同输入重建两线各 {rounds} 轮。": "Njia zote mbili zimeundwa upya kwa kutumia data zilezile, kila moja ikiwa na raundi {rounds}."
 }
