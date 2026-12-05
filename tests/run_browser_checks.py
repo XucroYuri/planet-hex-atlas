@@ -12,7 +12,8 @@ import sys
 from threading import Thread
 
 TESTS = Path(__file__).resolve().parent
-DEFAULT_CHECKS = ['year-load.browser.py', 'map-focus.browser.py', 'resilience.browser.py',
+DEFAULT_CHECKS = ['year-load.browser.py', 'year-playback.browser.py', 'year-layers.browser.py',
+                  'map-focus.browser.py', 'resilience.browser.py',
                   'research-navigation.browser.py', 'experiment-undo.browser.py', 'standard-compare.browser.py',
                   'shell-theme.browser.py', 'workbench-theme.browser.py', 'research-theme.browser.py',
                   'offline.browser.py', 'profile-navigation.browser.py', 'profile-continuity.browser.py',
