@@ -115,7 +115,13 @@ npm --prefix mcp ci --ignore-scripts
 npm --prefix mcp test
 # 另开终端，启动上面的本地 HTTP 服务后运行浏览器验收（需安装 Chrome）
 uv run tests/browser_smoke.py http://127.0.0.1:8000/
-npx wrangler@4 pages deploy web --project-name planet-hex-atlas --branch main
+```
+
+发布使用内容寻址快照。保留上次生产发布的打包目录，构建器会将该版资源连同新版本一起发布，方便仍开着旧页面的用户继续浏览。登录项目的 Cloudflare 账户后，部署已验收的快照目录。
+
+```sh
+release_dir=$(uv run --frozen python pipeline/package_site.py)
+npx wrangler@4 pages deploy "$release_dir" --project-name planet-hex-atlas --branch main
 ```
 
 H3 瓦片头包含 `HXA1` 和小端 uint32 记录数。每条记录 20 字节，依次为 H3 uint64、高程 int16、地域 uint16、生态带 uint8、陆地比例 uint8、人口 float32、保留 uint16。比例除以 255 恢复到 0–1。R3/R4 按格心所在的 20° 瓦片按需加载，R2 全景一次读取。
