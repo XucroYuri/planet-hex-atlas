@@ -225,6 +225,50 @@ def check_map_loading_order(page, url):
     page.keyboard.press('Escape')
 
 
+def check_camera_intent(page, url):
+    page.add_init_script('''(() => {
+      const tiles = new Promise(resolve => { window.releaseTiles = resolve; });
+      const fetchAsset = window.fetch;
+      window.fetch = async (...args) => {
+        if (String(args[0]).includes('/data/h4/')) { window.tilePending = true; await tiles; }
+        return fetchAsset(...args);
+      };
+    })()''')
+    attempts = []
+    def outlines(route):
+        attempts.append(route)
+        if len(attempts) > 1:
+            route.continue_()
+    page.route('**/data/outlines.json', outlines)
+    page.goto(url + '?lang=en#view=31.23,121.47,96&projection=flat', wait_until='domcontentloaded')
+    expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=30000)
+    page.wait_for_function('window.tilePending')
+    sharing = pending_share(page)
+    with page.expect_response('**/data/outlines.json') as failed:
+        attempts[0].fulfill(status=404, body='')
+    failed.value.finished()
+    page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    with page.expect_response('**/data/h4/*.bin') as tile:
+        page.evaluate('window.releaseTiles()')
+    tile.value.finished()
+    page.wait_for_load_state('networkidle')
+    page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    assert len(attempts) == 1, 'A background tile repaint retried a failed outline load'
+    sharing.evaluate('p => p.allow()')
+    expect_message(page, MESSAGES['en'][0])
+
+    pending = pending_share(page)
+    canvas = page.locator('#atlas-map')
+    bounds = canvas.bounding_box()
+    page.mouse.move(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+    with page.expect_response('**/data/outlines.json'):
+        page.mouse.wheel(0, -80)
+    expect(page.locator('#share')).to_be_focused()
+    pending.evaluate('p => p.deny()')
+    expect(page.locator('#overlay')).not_to_be_visible()
+    page.unroute('**/data/outlines.json')
+
+
 def watch_transition(toast, showing):
     # Pause the browser's actual transition halfway so a short exit can be interrupted reliably.
     return toast.evaluate_handle('''(toast, showing) => {
@@ -364,6 +408,7 @@ def main(url):
                     check_map_loading_order(page, url)
                     page.unroute('**/data/overview.json')
                     page.unroute('**/data/sites.json')
+                    check_camera_intent(page, url)
                     print('Overlapping clipboard writes, manual copy, and PNG downloads passed.', flush=True)
                     open_map(page, url, language)
                 expect(page.locator('html')).to_have_css('direction', 'rtl' if language == 'ar' else 'ltr')

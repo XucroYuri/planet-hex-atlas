@@ -27,6 +27,7 @@ let interval;
 let toastTimer;
 let feedbackRevision = 0;
 let latestMapAction;
+let mapInputRevision = 0;
 let sitePromise;
 let heritagePromise;
 let searchPlaces;
@@ -260,7 +261,8 @@ function loadDetails() {
     detailPromise = Promise.all([load('outlines.json'), load('water.json'), loadCities()]).then(([outlines,water]) => {
       map.setGeography(outlines,water); map.detailsReady = true;
     }).catch((error) => {
-      detailPromise = null; map.detailRequested = false;
+      detailPromise = null;
+      map.detailRequested = true; // Wait for the next camera change before retrying a failed detail load.
       report(t('地图细节加载失败，请缩放重试。','Map details could not be loaded. Zoom to retry.'));
       throw error;
     });
@@ -690,11 +692,12 @@ async function share() {
   const revision = latestMapAction = ++feedbackRevision;
   const prior = dialogRequest;
   const trigger = document.activeElement;
+  const inputRevision = mapInputRevision;
   try {
     await navigator.clipboard.writeText(url);
     if (!dialog.open && dialogRequest === prior) notify(msg('当前地图链接已复制'), revision);
   } catch {
-    if (revision !== latestMapAction || dialog.open || dialogRequest !== prior || document.activeElement !== trigger) return;
+    if (revision !== latestMapAction || mapInputRevision !== inputRevision || dialog.open || dialogRequest !== prior || document.activeElement !== trigger) return;
     prior?.abort();
     dialogRequest = new AbortController();
     focusBeforeDialog = document.activeElement;
@@ -763,7 +766,7 @@ async function restoreLink() {
 
 function bind() {
   // These controls can be used before a slow overview, shared link or tile has arrived.
-  const interruptNavigation = () => { navigationRevision++; };
+  const interruptNavigation = () => { navigationRevision++; mapInputRevision++; };
   map.onInput = interruptNavigation;
   window.addEventListener('hashchange', () => {
     setSelection(null);
