@@ -59,8 +59,32 @@ def main(url):
         result.click()
         expect(page.locator('#inspector h1')).to_have_text('Palo Alto')
         assert not errors, errors[:3]
+        page.close()
+
+        page = browser.new_page(locale='en-US', service_workers='block', viewport={'width': 375, 'height': 812})
+        for resource in ('cities.json', 'heritage-points.json'):
+            page.route('**/data/' + resource, lambda route: route.fulfill(status=404, body=''), times=1)
+        page.goto(url + '?lang=en', wait_until='networkidle')
+        expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=30000)
+        page.locator('#launch-search').click()
+        query = page.locator('.search-field input')
+        query.fill('Palo Alto')
+        issues = page.locator('.search-issues [role=status]')
+        expect(issues).to_contain_text('City index unavailable')
+        expect(issues).to_contain_text('Heritage', ignore_case=True)
+        retry = page.locator('.search-issues button')
+        expect(retry).to_be_visible()
+        retry.focus()
+        retry.press('Enter')
+        expect(query).to_be_focused()
+        expect(query).to_have_value('Palo Alto')
+        expect(page.locator('[data-action="search-city"][data-value="5380748"]')).to_be_visible(timeout=30000)
+        expect(retry).to_be_hidden()
+        expect(issues).to_be_empty()
+        query.fill('Taj Mahal')
+        expect(page.locator('[data-action="search-heritage"]').first).to_contain_text('Taj Mahal')
         browser.close()
-        print('Search finds indicators and cities. A late overview preserves the full city catalog.')
+        print('Search preserves its city catalog and recovers failed directories in place.')
 
 
 SEARCH_TIMINGS = '''input => {

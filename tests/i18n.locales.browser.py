@@ -34,6 +34,12 @@ def main(url):
             assert page.evaluate('document.title.length > 0')
             assert page.locator('#inspector').inner_text().strip(), tag
             page.screenshot(path=f'/tmp/orbis-locale-{tag}.png')
+            page.set_viewport_size({'width': 320, 'height': 680})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), tag
+            for control in ['#launch-search', '#show-sources', '#language']:
+                bounds = page.locator(control).bounding_box()
+                assert bounds['width'] >= 44 and bounds['height'] >= 44, (tag, control, bounds)
+            page.set_viewport_size({'width': 1280, 'height': 900})
         assert not errors, errors[:3]
         browser.close()
         print(f'{len(entries)} locales rendered with matching lang/direction/title and China profile.')

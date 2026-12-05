@@ -129,6 +129,7 @@ export class AtlasMap {
     if (this.data.has(key)) return this.data.get(key);
     if (this.pending.has(key)) return this.pending.get(key);
     if ((this.failed.get(key) || 0) > Date.now() - 10000) return null;
+    const report = this.captureProblem?.() ?? this.onProblem;
     const pending = load(`h${level}/${name}.bin`, true).then((buffer) => {
       const cells = unpack(buffer);
       const tile = { cells, index: new Map(cells.map((cell) => [cell.id, cell])) };
@@ -140,7 +141,7 @@ export class AtlasMap {
       return tile;
     }).catch(() => {
       this.failed.set(key, Date.now());
-      this.onProblem(msg('部分六角格加载失败。平移或缩放可重试。'));
+      report(msg('部分六角格加载失败。平移或缩放可重试。'));
       return null;
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, pending);
@@ -666,7 +667,9 @@ export class AtlasMap {
     let closest;
     let least = Infinity;
     for (const hit of this.hits) {
-      const distance = Math.hypot(x - hit.x, y - hit.y);
+      const dx = x - hit.x, dy = y - hit.y;
+      if (Math.abs(dx) > hit.radius || Math.abs(dy) > hit.radius) continue;
+      const distance = Math.hypot(dx, dy);
       if (distance <= hit.radius && distance <= least) { closest = hit; least = distance; }
     }
     return closest;
@@ -684,7 +687,7 @@ export class AtlasMap {
     if (hit) {
       const item = hit.item;
       const city = hit.type === 'city';
-      this.onHover(x, y, city ? cityName(item) : siteName(item), city ? format(item[6], '人', true) : coordinates(item[4], item[5]));
+      this.onHover(x, y, city ? cityName(item) : siteName(item), city ? format(item[6], '人', true) : coordinates(item[4], item[5]), city ? `city:${item[0]}` : `site:${item[1]}:${item[0]}`);
       return;
     }
     const [lat, lon] = this.geo(x, y);
@@ -693,7 +696,7 @@ export class AtlasMap {
     const country = this.manifest.countries[cell.region - 1];
     this.onHover(x, y, countryName(country) || msg(cell.land ? '陆地' : '海洋'), msg('{distance} 边长 · {coordinates}', {
       distance: formatDistance(TILE_KM[this.level]), coordinates: coordinates(lat, lon),
-    }));
+    }), cell.id);
   }
 
   attachInput() {

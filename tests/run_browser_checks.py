@@ -15,7 +15,8 @@ TESTS = Path(__file__).resolve().parent
 DEFAULT_CHECKS = ['year-load.browser.py', 'map-focus.browser.py', 'resilience.browser.py',
                   'research-navigation.browser.py', 'experiment-undo.browser.py', 'standard-compare.browser.py',
                   'shell-theme.browser.py', 'workbench-theme.browser.py', 'research-theme.browser.py',
-                  'offline.browser.py', 'profile-navigation.browser.py', 'profile-continuity.browser.py']
+                  'offline.browser.py', 'profile-navigation.browser.py', 'profile-continuity.browser.py',
+                  'map-feedback.browser.py', 'map-hover.browser.py', 'search.browser.py']
 
 
 class StaticFiles(SimpleHTTPRequestHandler):
