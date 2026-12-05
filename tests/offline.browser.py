@@ -20,7 +20,7 @@ def main(url):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
 
-        page.goto(url, wait_until='networkidle', timeout=60000)
+        page.goto(url + '?lang=en', wait_until='networkidle', timeout=60000)
         ready(page)
         page.evaluate('navigator.serviceWorker.ready')
         page.wait_for_function('navigator.serviceWorker.controller !== null', timeout=30000)
@@ -29,6 +29,10 @@ def main(url):
         ready(page)
         release = page.evaluate('async () => (await fetch("/release.json")).json()')
         assert release['snapshot']
+        # Retain Cache Storage, but make a successful reopen independent of Chrome's HTTP cache.
+        cdp = context.new_cdp_session(page)
+        cdp.send('Network.clearBrowserCache')
+        cdp.detach()
         context.set_offline(True)
         page.reload(wait_until='domcontentloaded')
         ready(page)
@@ -41,6 +45,39 @@ def main(url):
           } catch (error) { return error.name; }
         }''')
         assert missing == 'TypeError', missing
+        # A different shortcut still boots the cached app, keeping its own URL and state.
+        shortcut = url + '?lang=en&mode=sources'
+        page.close()
+        reopened = context.new_page()
+        reopened.on('pageerror', lambda error: errors.append(str(error)))
+        reopened.goto(shortcut, wait_until='domcontentloaded', timeout=20000)
+        ready(reopened)
+        assert reopened.url == shortcut
+        expect(reopened.locator('html')).to_have_attribute('lang', 'en')
+        expect(reopened.locator('#overlay-title')).to_have_text('Data sources and methods')
+        expect(reopened.locator('#overlay .source-grid article').first).to_be_visible()
+        # Recreate an upgraded profile with a query-only root cached by the earlier worker.
+        reopened.evaluate('''async () => {
+          const cache = await caches.open('orbis-atlas-v1');
+          const shell = await cache.match('/');
+          await cache.put('/?lang=en', shell);
+          await cache.delete('/');
+          await cache.delete('/release.json');
+        }''')
+        reopened.goto(url + '?mode=sources', wait_until='domcontentloaded', timeout=20000)
+        ready(reopened)
+        expect(reopened.locator('html')).to_have_attribute('lang', 'zh-CN')
+        expect(reopened.locator('#overlay-title')).to_have_text('数据来源与方法')
+        expect(reopened.locator('#overlay .source-grid article').first).to_be_visible()
+        expect(reopened.locator('[data-build]')).to_have_text(release['snapshot'])
+        expect(reopened.locator('[data-citation-text]')).to_contain_text(release['snapshot'])
+        # A newer deployment's manifest must not label the already cached older page.
+        reopened.evaluate('''async () => (await caches.open('orbis-atlas-v1')).put('/release.json',
+          Response.json({snapshot:'0000000000000000',builtAt:'2001-01-01',previous:'different'}))''')
+        reopened.reload(wait_until='domcontentloaded')
+        ready(reopened)
+        expect(reopened.locator('[data-citation-text]')).to_contain_text(release['snapshot'])
+        expect(reopened.locator('[data-build]')).to_have_text(release['snapshot'])
         context.set_offline(False)
         assert not errors, errors[:3]
         browser.close()

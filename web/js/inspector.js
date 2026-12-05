@@ -368,23 +368,28 @@ export function renderSources(host, atlas) {
       return `<li><time datetime="${esc(entry.date)}">${esc(entry.date)}</time> ${esc(text)}${link}</li>`;
     }).join('')}</ol>`;
   }).catch(() => { if (changelog) changelog.hidden = true; });
-  fetch('/release.json', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((info) => {
+  // A page already open (or restored offline) may belong to an older release.
+  const snapshot = new URL(document.baseURI).pathname.match(/^\/r\/([0-9a-f]{16})\/$/)?.[1];
+  if (snapshot) build.textContent = snapshot;
+  fetch('/release.json', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).catch(() => null).then((info) => {
     if (!build.isConnected) return;
+    if (snapshot && info?.snapshot !== snapshot) info = { snapshot };
     if (!info?.snapshot) { build.textContent = msg('版本信息暂不可用。'); return; }
     const date = info.builtAt ? new Date(info.builtAt) : null;
     const shown = date && Number.isFinite(date.valueOf())
       ? new Intl.DateTimeFormat(document.documentElement.lang || 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
       : '';
-    build.innerHTML = htmlText('当前快照 {snapshot} · 构建于 {date}', { snapshot: info.snapshot, date: shown || '—' })
+    build.innerHTML = (shown ? htmlText('当前快照 {snapshot} · 构建于 {date}', { snapshot: info.snapshot, date: shown }) : esc(info.snapshot))
       + (info.previous ? `<br>${htmlText('上一版快照 {previous}', { previous: info.previous })}` : '');
     const citation = host.querySelector('[data-citation]');
     const citationText = host.querySelector('[data-citation-text]');
     const status = host.querySelector('[data-citation-status]');
     const copy = host.querySelector('[data-copy-citation]');
     if (citation && citationText && copy) {
-      const text = htmlText('寰宇图志（Orbis Atlas），快照 {snapshot}，构建于 {date}。{url}', {
-        snapshot: info.snapshot, date: shown || '—', url: 'https://earth.xuyu.net/',
-      });
+      const url = 'https://earth.xuyu.net/';
+      const text = shown ? msg('寰宇图志（Orbis Atlas），快照 {snapshot}，构建于 {date}。{url}', {
+        snapshot: info.snapshot, date: shown, url,
+      }) : `${msg('寰宇图志')} · ${info.snapshot} · ${url}`;
       citationText.textContent = text;
       citation.hidden = false;
       copy.addEventListener('click', async () => {
@@ -392,5 +397,5 @@ export function renderSources(host, atlas) {
         catch { status.textContent = msg('复制失败，请手动选择引用文本。'); }
       });
     }
-  }).catch(() => { if (build.isConnected) build.textContent = msg('版本信息暂不可用。'); });
+  });
 }

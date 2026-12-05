@@ -11,11 +11,16 @@ function serviceWorker(storageError) {
   const entries = new Map();
   const network = new Map();
   const calls = [];
-  const key = request => typeof request === 'string' ? new URL(request, origin).pathname : new URL(request.url).pathname;
+  const key = request => {
+    const url = new URL(typeof request === 'string' ? request : request.url, origin);
+    return url.pathname + url.search;
+  };
   const cache = {
-    match: async request => {
+    match: async (request, options) => {
       if (storageError === 'match') throw new Error('unavailable');
-      return entries.get(key(request))?.clone();
+      const path = key(request);
+      const found = options?.ignoreSearch ? [...entries.keys()].find(k => k.split('?')[0] === path.split('?')[0]) : path;
+      return entries.get(found)?.clone();
     },
     put: async (request, response) => {
       if (storageError === 'put') throw new Error('quota exceeded');
@@ -72,6 +77,44 @@ test('offline fallback serves the shell only to navigations and keeps each immut
   await assert.rejects(worker.get('/r/def/data.json'), /offline/);
   for (const [path, mode, method] of [['https://other.test/release.json', 'cors', 'GET'], ['/release.json', 'cors', 'POST'], ['/other.json', 'cors', 'GET']]) {
     assert.equal(worker.get(path, mode, method), undefined);
+  }
+});
+
+test('all online root shortcuts refresh a single offline shell without aliasing data or rollback pages', async () => {
+  const roots = ['/', '/?lang=en', '/?mode=sources&lang=ar', '/?lang=ar&mode=sources'];
+  const doc = name => new Response(name, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  for (const first of roots) for (const second of roots) {
+    const worker = serviceWorker();
+    worker.entries.set('/?legacy', data('not a document'));
+    await assert.rejects(worker.get('/?mode=sources', 'navigate'), /offline/);
+    worker.entries.set('/?legacy', doc('old cached query'));
+    assert.equal(await (await worker.get('/?legacy', 'navigate')).text(), 'old cached query');
+    assert.equal(await (await worker.get('/?mode=sources', 'navigate')).text(), 'old cached query');
+    await assert.rejects(worker.get('/release.json?legacy', 'navigate'), /offline/);
+    for (const [version, entry] of [first, second].entries()) {
+      worker.network.set(entry, doc(`v${version}`));
+      await worker.get(entry, 'navigate');
+      worker.network.clear();
+      // Visiting any other document online must never replace the shared shell.
+      for (const path of ['/guide.html', '/r/old/', '/release.json?x']) {
+        worker.network.set(path, path.includes('json') ? data('manifest') : doc(path));
+        await worker.get(path, 'navigate');
+      }
+      worker.network.clear();
+      for (const path of [...roots, '/?legacy']) {
+        assert.equal(await (await worker.get(path, 'navigate')).text(), `v${version}`);
+      }
+      await assert.rejects(worker.get('/release.json?y', 'navigate'), /offline/);
+      assert.deepEqual(await (await worker.get('/release.json?x')).json(), { tag: 'manifest' });
+      assert.equal(await (await worker.get('/r/old/', 'navigate')).text(), '/r/old/');
+      assert.deepEqual([...worker.entries.keys()].sort(), ['/', '/?legacy', '/guide.html', '/r/old/', '/release.json?x']);
+    }
+    for (const response of [data('different representation'), new Response('unavailable', { status: 503 })]) {
+      worker.network.set(second, response);
+      await worker.get(second, 'navigate');
+      worker.network.clear();
+      assert.equal(await (await worker.get(first, 'navigate')).text(), 'v1');
+    }
   }
 });
 
