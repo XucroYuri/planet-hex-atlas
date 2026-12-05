@@ -29,7 +29,7 @@ let sitePromise;
 let heritagePromise;
 let searchPlaces;
 let focusBeforeDialog;
-let focusRequest = 0;
+let navigationRevision = 0;
 let yearRequest = 0;
 let failedYear;
 let detailPromise;
@@ -53,11 +53,42 @@ function annualStatus() {
   return msg(failedYear === state.year ? '加载失败' : '观测数据加载中');
 }
 
-function render() {
-  renderInspector($('inspector'), { ...state, atlas, byId, value, annualStatus: annualStatus() });
+let renderedProfile;
+let annualDetailsOpen = false;
+
+function controlSelector(control) {
+  if (control.matches('[data-action]')) {
+    const action = `[data-action="${CSS.escape(control.dataset.action)}"]`;
+    return control.hasAttribute('data-value') ? `${action}[data-value="${CSS.escape(control.dataset.value)}"]` : `${action}:not([data-value])`;
+  }
+  if (control.matches('a[href]')) return `a[href="${CSS.escape(control.getAttribute('href'))}"]`;
+  if (control.matches('summary')) return '.atlas-extra > summary';
+  if (control.matches('[data-export-china]')) return '[data-export-china]';
 }
 
-function changeLens(lens) {
+function render() {
+  const host = $('inspector');
+  const { selection } = state;
+  const id = selection?.type === 'site' ? `${selection.item[1]}:${selection.item[0]}`
+    : selection?.cell?.id ?? selection?.item?.[0] ?? selection?.country?.id;
+  const profile = selection ? `${selection.type}:${id}` : 'world';
+  const same = profile === renderedProfile;
+  const active = document.activeElement;
+  const ownsFocus = host.contains(active);
+  const ownsReturn = host.contains(focusBeforeDialog);
+  const previousControl = ownsFocus ? active : ownsReturn ? focusBeforeDialog : null;
+  const selector = same && previousControl && controlSelector(previousControl);
+  annualDetailsOpen = same && (host.querySelector('.atlas-extra')?.open ?? annualDetailsOpen);
+  renderedProfile = profile;
+  renderInspector(host, { ...state, atlas, byId, value, annualDetailsOpen, annualStatus: annualStatus() });
+  const target = (selector && host.querySelector(selector)) || host;
+  if (ownsFocus && active !== target) target.focus({ preventScroll: true });
+  if (ownsReturn) focusBeforeDialog = target;
+}
+
+function changeLens(lens, annualChanged = false) {
+  const previous = state.lens;
+  if (lens === previous && !annualChanged) return;
   state.lens = lens;
   $('lens-label').textContent = lens.name;
   const values = new Map();
@@ -72,7 +103,9 @@ function changeLens(lens) {
   $('export-map').disabled = Boolean(lens.code && status);
   $('time-note').textContent = status ? `${formatYear(state.year)} · ${status}` : lens.code ? msg('着色按同一观测年份')
     : msg('格网人口固定为 {year} 年估算', { year: formatYear(atlas.gridYear) });
-  render();
+  // Only a country shows the selected metric. Both world and country show annual data.
+  const countryProfile = state.selection?.type === 'country';
+  if ((annualChanged && (!state.selection || countryProfile)) || (countryProfile && (previous.code || lens.code))) render();
 }
 
 const METHOD_LABELS = {
@@ -147,7 +180,7 @@ async function changeYear(year) {
   $('year').setAttribute('aria-valuetext', yearLabel(chosen));
   if (!observations.ready(chosen)) {
     failedYear = undefined;
-    changeLens(state.lens);
+    changeLens(state.lens, true);
     await observations.ensureYear(chosen).catch(() => {
       if (request === yearRequest) {
         failedYear = chosen;
@@ -155,7 +188,7 @@ async function changeYear(year) {
       }
     });
   }
-  if (request === yearRequest) changeLens(state.lens);
+  if (request === yearRequest) changeLens(state.lens, true);
 }
 
 function summarizeMap(camera, level) {
@@ -169,6 +202,10 @@ function summarizeMap(camera, level) {
 
 async function loadSites() {
   if (!sitePromise) {
+    if (state.sitesFailed) {
+      state.sitesFailed = false;
+      if (state.selection?.type === 'city') render();
+    }
     sitePromise = Promise.all([load('sites.json'), loadHeritage()]).then(([facilities, heritage]) => {
       const items = facilities.concat(heritage);
       state.sitesFailed = false;
@@ -187,10 +224,17 @@ async function loadSites() {
   return sitePromise;
 }
 
+function setCities(cities) {
+  state.cities = cities;
+  map.setCities(cities);
+  if (!state.selection || ['country', 'cell'].includes(state.selection.type)) render();
+}
+
 function loadCities() {
   if (!cityPromise) {
     cityPromise = load('cities.json').then((cities) => {
-      state.cities = cities; map.setCities(cities); return cities;
+      setCities(cities);
+      return cities;
     }).catch((error) => { cityPromise = null; throw error; });
   }
   return cityPromise;
@@ -217,6 +261,7 @@ function loadHeritage() {
 }
 
 function setSelection(selection) {
+  navigationRevision++;
   state.selection = selection;
   map.setSelection(selection);
   render();
@@ -230,7 +275,6 @@ function setSelection(selection) {
 function chooseCountry(id, center = true) {
   const country = byId.get(id);
   if (!country) return;
-  focusRequest++;
   setSelection({ type: 'country', country });
   if (center) {
     const [west, south, east, north] = country.bounds;
@@ -242,16 +286,15 @@ function chooseCountry(id, center = true) {
 function chooseCity(id, center = true) {
   const city = state.cities.find((item) => item[0] === id);
   if (!city) return;
-  focusRequest++;
   if (center) map.focus(city[4], city[5], 59);
   setSelection({ type: 'city', item: city });
 }
 
 async function chooseCell(lat, lon, precise = true) {
-  const request = ++focusRequest;
+  const request = ++navigationRevision;
   if (precise) map.focus(lat, lon, 77);
   const result = await map.details(lat, lon, precise ? 4 : state.level);
-  if (result && request === focusRequest) setSelection(result);
+  if (result && request === navigationRevision) setSelection(result);
 }
 
 function showHover(x, y, label, description) {
@@ -289,7 +332,7 @@ function showLenses(visible, returnFocus = false) {
 function syncOptions() {
   for (const input of $('lens-panel').querySelectorAll('[data-site]')) input.checked = state.options.sites.has(+input.dataset.site);
   map.setOptions(state.options);
-  changeLens(state.lens);
+  if (['terrain', 'biome'].includes(state.lens.id)) renderLegend(map.classifier, state.lens);
   if (state.options.sites.size) void loadSites();
 }
 
@@ -451,7 +494,7 @@ async function openDialog(mode) {
     dialog.showModal();
   } else $('close-overlay').focus({ preventScroll: true });
   dialog.scrollTop = 0;
-  if (mode === 'search') { insertSearch(body); void loadCities().then(() => body.querySelector('input')?.dispatchEvent(new Event('input'))).catch(() => notify(t('城市目录加载失败','City index unavailable'))); return; }
+  if (mode === 'search') { insertSearch(body); return; }
   if (mode === 'sources') { renderSources(body, atlas); return; }
   if (mode === 'standards') { insertStandards(body, state.chinaOfficial); return; }
   if (mode === 'feedback') { insertFeedback(body); return; }
@@ -460,7 +503,7 @@ async function openDialog(mode) {
     const needsYear = !observations.ready(state.year);
     try {
       await observations.ensureHistory();
-      if (needsYear) changeLens(state.lens);
+      if (needsYear) changeLens(state.lens, true);
     }
     catch { if (body.isConnected) body.textContent = msg('模块未能载入。关闭弹窗后重试。'); return; }
     if (current.signal.aborted || !body.isConnected) return;
@@ -558,8 +601,11 @@ function insertSearch(host) {
   const input = host.querySelector('input');
   const results = host.querySelector('.search-results');
   function refresh() {
+    const active = document.activeElement;
+    const selected = results.contains(active) && controlSelector(active);
     const matches = matchSearch(searchKey(input.value));
     results.innerHTML = matches.length ? matches.map(({ name, hint, id, type }) => `<button data-action="search-${type}" data-value="${esc(id)}"><strong dir="auto">${esc(name)}</strong><small>${esc(hint)}</small></button>`).join('') : `<p class="search-empty">${htmlText('没有匹配结果。试试其他名称或地区代码。')}</p>`;
+    if (selected) (results.querySelector(selected) || input).focus({ preventScroll: true });
   }
   input.addEventListener('input', refresh);
   input.addEventListener('keydown', (event) => {
@@ -568,7 +614,10 @@ function insertSearch(host) {
     if (event.key === 'Enter') { event.preventDefault(); results.querySelector('button')?.click(); }
   });
   refresh();
-  void loadHeritage().then(() => { if (input.isConnected) refresh(); }).catch(() => notify(msg('遗产名录暂未载入')));
+  const current = () => input.isConnected && dialog.open && dialog.dataset.mode === 'search';
+  const update = () => { if (current()) refresh(); };
+  void loadCities().then(update).catch(() => { if (current()) notify(t('城市目录加载失败','City index unavailable')); });
+  void loadHeritage().then(update).catch(() => { if (current()) notify(msg('遗产名录暂未载入')); });
   input.focus();
 }
 
@@ -618,15 +667,23 @@ function openLinkedMode(mode) {
 
 async function restoreLink() {
   if (!location.hash) return openLinkedMode(new URLSearchParams(location.search).get('mode'));
+  let request = ++navigationRevision;
+  const previousDialog = dialogRequest;
+  const wasOpen = dialog.open;
   const args = new URLSearchParams(location.hash.slice(1));
   const lens = lenses.find((item) => item.id === args.get('lens'));
   const year = readNumber(args.get('year'));
   if (lens) state.lens = lens;
   await changeYear(year == null ? state.year : Math.round(year));
-  if (args.has('city')) await loadCities().catch(() => {});
+  if (request !== navigationRevision) return;
+  if (args.has('city')) {
+    await loadCities().catch(() => {});
+    if (request !== navigationRevision) return;
+  }
   const view = args.get('view')?.split(',').map(readNumber);
   if (view?.length === 3 && view.every(Number.isFinite)) {
     await new Promise(requestAnimationFrame);
+    if (request !== navigationRevision) return;
     map.focus(...view, args.get('projection') === 'globe' ? 'globe' : 'flat');
   }
   state.options.grid = args.get('grid') !== '0';
@@ -637,21 +694,34 @@ async function restoreLink() {
   syncOptions();
   if (args.has('region')) chooseCountry(args.get('region'), !view);
   if (args.has('city')) chooseCity(args.get('city'), !view);
+  request = navigationRevision;
   const cell = args.get('cell')?.split(',').map(readNumber);
   if (cell?.length === 3 && cell.every(Number.isFinite) && [2,3,4].includes(cell[2])) {
     const hit = await map.details(cell[0], cell[1], cell[2]);
+    if (request !== navigationRevision) return;
     if (hit) setSelection(hit);
+    request = navigationRevision;
   }
   if (args.has('site')) {
     const [type, ...parts] = args.get('site').split(',');
     const sites = await loadSites();
+    if (request !== navigationRevision) return;
     const item = sites.find((site) => site[0] === parts.join(',') && String(site[1]) === type);
     if (item) setSelection({ type: 'site', item });
   }
-  await openLinkedMode(args.get('mode'));
+  if (dialogRequest === previousDialog && dialog.open === wasOpen) await openLinkedMode(args.get('mode'));
 }
 
 function bind() {
+  // These controls can be used before a slow overview, shared link or tile has arrived.
+  const interruptNavigation = () => { navigationRevision++; };
+  map.onInput = interruptNavigation;
+  window.addEventListener('hashchange', () => {
+    setSelection(null);
+    if (location.hash) void restoreLink();
+    else { map.world('globe'); void changeYear(atlas.year); }
+  });
+  for (const id of ['zoom-in', 'zoom-out', 'projection', 'play-years']) $(id).addEventListener('click', interruptNavigation);
   $('view-selection').onclick = () => {
     $('inspector').focus({ preventScroll: true });
     $('inspector').scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -660,10 +730,12 @@ function bind() {
   $('lens-panel').addEventListener('click', (event) => {
     const id = event.target.closest('[data-lens]')?.dataset.lens;
     if (!id) return;
+    interruptNavigation();
     changeLens(lenses.find((lens) => lens.id === id));
     showLenses(false, true);
   });
   $('lens-panel').addEventListener('change', (event) => {
+    interruptNavigation();
     const { site, option } = event.target.dataset;
     if (option) state.options[option] = event.target.checked;
     if (site !== undefined) event.target.checked ? state.options.sites.add(+site) : state.options.sites.delete(+site);
@@ -676,10 +748,11 @@ function bind() {
     if (event.key === 'Escape' && !$('lens-panel').hidden) showLenses(false, true);
     if (event.key === '/' && !dialog.open && !event.target.closest('input,select,textarea,[contenteditable]')) { event.preventDefault(); void openDialog('search'); }
   });
-  $('year').addEventListener('input', (event) => { setPlaying(false); changeYear(+event.target.value); });
+  $('year').addEventListener('input', (event) => { interruptNavigation(); setPlaying(false); changeYear(+event.target.value); });
   $('year-jump').addEventListener('change', (event) => {
     const value = event.target.valueAsNumber;
     if (!Number.isFinite(value)) return;
+    interruptNavigation();
     setPlaying(false);
     void changeYear(Math.round(value));
     event.target.value = '';
@@ -731,6 +804,7 @@ function bind() {
     closedRequest?.abort();
     changeTabs('map');
     if (focusBeforeDialog?.isConnected) focusBeforeDialog.focus({ preventScroll: true });
+    focusBeforeDialog = undefined;
     const clearing = () => {
       if (!dialog.open && dialogRequest === closedRequest) dialogBody.replaceChildren();
     };
@@ -756,10 +830,10 @@ function bind() {
     else if (name === 'country' || name === 'search-country') chooseCountry(value);
     else if (name === 'lens' || name === 'search-lens') {
       const lens = lenses.find((entry) => entry.id === value);
-      if (lens) { changeLens(lens); dialog.close(); }
+      if (lens) { interruptNavigation(); changeLens(lens); dialog.close(); }
     }
     else if (name === 'fine-cell') void chooseCell(...value.split(',').map(Number));
-    else if (name === 'show-sites') { state.options.sites = new Set([0,1,2,3]); syncOptions(); }
+    else if (name === 'show-sites') { interruptNavigation(); state.options.sites = new Set([0,1,2,3]); syncOptions(); }
     else if (Object.hasOwn(modeTitles, name)) void openDialog(name);
     if (name.startsWith('search-')) dialog.close();
   };
@@ -780,11 +854,13 @@ async function init() {
     lenses = [...LOCAL_LENSES, ...atlas.metrics];
     state.year = atlas.year;
     observations = createObservationStore(load, atlas.years[0], atlas.years.at(-1));
-    map = new AtlasMap(canvas, atlas, summarizeMap, (result) => { focusRequest++; setSelection(result); }, showHover, notify);
+    map = new AtlasMap(canvas, atlas, summarizeMap, setSelection, showHover, notify);
     map.onDetailNeeded = loadDetails;
     map.onScale = (classifier) => renderLegend(classifier, state.lens);
     renderLenses();
     const initialCities = state.cities;
+    const initialNavigation = navigationRevision;
+    const initialDialog = dialogRequest;
     bind();
     $('workspace').dataset.boot = 'interactive';
     const [official, missingNotes] = await Promise.all([load('china-official.json'), load('missing-notes.json')]);
@@ -792,19 +868,11 @@ async function init() {
     state.missingNotes = missingNotes;
     // Paint the inspector and map theme from the smaller annual payload first; the
     // larger overview (cities, coastlines, water) arrives after first paint.
-    await changeYear(atlas.year);
+    await changeYear(state.year);
     const overview = await load('overview.json');
-    if (state.cities === initialCities) {
-      state.cities = overview.cities;
-      map.setCities(state.cities);
-    }
+    if (state.cities === initialCities) setCities(overview.cities);
     if (!map.detailsReady) map.setGeography(overview.outlines, overview.water);
-    await restoreLink();
-    window.addEventListener('hashchange', () => {
-      setSelection(null);
-      if (location.hash) void restoreLink();
-      else { map.world('globe'); changeYear(atlas.year); }
-    });
+    if (navigationRevision === initialNavigation && dialogRequest === initialDialog) await restoreLink();
     $('map-status').hidden = true;
     $('workspace').dataset.ready = 'true';
   } catch (error) {

@@ -59,7 +59,7 @@ export function renderInspector(host, ctx) {
     const name = countryName(c);
     content = header('地区档案', name, [...new Set([c.name !== name ? c.name : '', continentName(c.continent)])].filter(Boolean).join(' · '), c.id);
     if (c.id === 'CHN') {
-      content += renderChinaOfficial(ctx.chinaOfficial, year);
+      content += renderChinaOfficial(ctx.chinaOfficial, year, ctx.annualDetailsOpen);
     } else if (c.sovereignId === 'CHN') {
       content += `<p class="atlas-memo">${htmlText('该地区按中国官方行政层级归属中华人民共和国。统计数字保留各自来源，不合并为全国总量。')}</p>`;
     }
@@ -100,7 +100,7 @@ export function renderInspector(host, ctx) {
     const name = cityName(city);
     content = header('城市档案', name, [name !== city[1] ? city[1] : '', countryName(c) || regionName(city[8]), coordinates(city[4], city[5])].filter(Boolean).join(' · '), `GEO ${city[0]}`);
     content += `<div class="atlas-stats">${stat('居民点人口', city[6] ? compactNumber(city[6], '人') : msg('无记录'), msg('GeoNames · 居民点口径'))}${stat('邻近发电站', nearby ? count(totals[2]) : waiting, msg('WRI · 100 公里半径'))}${stat('邻近港口', nearby ? count(totals[0]) : waiting, msg('Natural Earth · 100 公里'))}${stat('邻近定期航班机场', nearby ? count(totals[1]) : waiting, msg('OurAirports · 100 公里'))}</div>`;
-    content += `<section class="inspector-section"><h3>${htmlText('城市周边')}</h3><div class="detail-list">${row('最大装机能源类型', top ? `${msg(top[0])} · ${compactNumber(top[1], 'MW')}` : msg('无记录'))}${row('行政属性', msg(city[7] ? '首都／行政中心' : '居民点'))}${row('统计范围', msg('城市中心周边 100 公里'))}</div></section>`;
+    content += `<section class="inspector-section"><h3>${htmlText('城市周边')}</h3><div class="detail-list">${row('最大装机能源类型', top ? `${msg(top[0])} · ${compactNumber(top[1], 'MW')}` : nearby ? msg('无记录') : waiting)}${row('行政属性', msg(city[7] ? '首都／行政中心' : '居民点'))}${row('统计范围', msg('城市中心周边 100 公里'))}</div></section>`;
     if (nearby) {
       const districts = [[totals[0], '港务区', '港口'], [totals[1], '航空区', '定期航班机场'], [totals[2], '能源区', '发电站'], [totals[3], '遗产区', '遗产组件']].filter(([total]) => total > 0);
       if (districts.length) content += `<section class="inspector-section"><h3>${htmlText('文明城区')}</h3><div class="districts">${districts.map(([total, title, type]) => `<span>${htmlText(title)}<small>${htmlText('{count} 个{type}', { count: count(total), type: msg(type) })}</small></span>`).join('')}</div><p class="atlas-memo">${htmlText('100 公里内有对应记录即显示该城区。图块建筑为人口等级示意。')}</p></section>`;
@@ -177,7 +177,7 @@ function chinaPopulation(entry, benchmark) {
   return { values, sources };
 }
 
-function renderChinaExtra(entry, year) {
+function renderChinaExtra(entry, year, open) {
   const rows = [];
   for (const [key, label, formatValue, extraKey, formatExtra] of chinaExtraFields) {
     const value = entry[key], extra = extraKey && entry[extraKey];
@@ -186,10 +186,10 @@ function renderChinaExtra(entry, year) {
     const suffix = Number.isFinite(extra) ? `（${formatExtra(extra)}）` : '';
     rows.push(row(label, `${amount}${suffix}`));
   }
-  return rows.length ? `<details class="atlas-extra"><summary>${htmlText('年度指标 · {year}', { year })}</summary><div class="detail-list">${rows.join('')}</div></details>` : '';
+  return rows.length ? `<details class="atlas-extra"${open ? ' open' : ''}><summary>${htmlText('年度指标 · {year}', { year })}</summary><div class="detail-list">${rows.join('')}</div></details>` : '';
 }
 
-function renderChinaOfficial(official, year) {
+function renderChinaOfficial(official, year, open) {
   const series = official?.series || {};
   const entry = series[year];
   const benchmarks = official?.populationBenchmarks;
@@ -234,7 +234,7 @@ function renderChinaOfficial(official, year) {
   const gdpSeries = entry ? `${chinaSpark(series)}<p><button type="button" class="panel-action" data-export-china>${htmlText('下载官方序列 CSV')}</button></p>` : '';
   return `<section class="inspector-section" data-china-official><h3>${title}</h3>${gdp}
     ${industries || populationRows ? `<div class="detail-list">${industries}${populationRows}</div>` : ''}
-    ${entry ? renderChinaExtra(entry, yearText) : ''}${gdpNotes}${populationSource}${populationNote}${chinaPopulationSpark(official)}${gdpSeries}</section>`;
+    ${entry ? renderChinaExtra(entry, yearText, open) : ''}${gdpNotes}${populationSource}${populationNote}${chinaPopulationSpark(official)}${gdpSeries}</section>`;
 }
 
 function chinaPopulationSpark(official) {
