@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { backtestHistory, backtestVerdict, HISTORY_TRANSLATIONS, renderHistory } from '../web/js/history-lab.js';
 
-const read = path => JSON.parse(readFileSync(new URL(`../web/data/history/${path}`, import.meta.url), 'utf8'));
+const readData = path => JSON.parse(readFileSync(new URL(`../web/data/${path}`, import.meta.url), 'utf8'));
+const read = path => readData(`history/${path}`);
 const closeTo = (actual, expected, tolerance = 1e-10) => {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} ≠ ${expected}`);
 };
@@ -121,4 +122,18 @@ test('原始年点、分期、真实零值和官方普查记录均可定位', ()
   assert.deepEqual(sites[0].age, [281, 349]);
   assert.equal(sites.find(site => site.id === 'omo').kind, 'minimum');
   assert.ok(sites.every(site => site.papers.every(([, , doi]) => /^10\.\d+\//.test(doi))));
+});
+
+test('官方选年人口独立于 GDP 覆盖，并与年鉴及年度公报逐值一致', () => {
+  const { years: yearbook } = readData('china-population-official.json');
+  const { series: communiques } = readData('china-official.json');
+  const expected = Object.entries(yearbook).map(([year, row]) => [Number(year), row.total]);
+  expected.push(...[2024, 2025].map(year => [year, communiques[year].population]));
+  const { officialPopulation, officialGdp } = read('series/CHN.json');
+  assert.deepEqual(officialPopulation, expected);
+  // 14b4b03 gated the China profile's population on the presence of a GDP record.
+  const gdpYears = new Set(officialGdp.map(([year]) => year));
+  assert.deepEqual(expected.map(([year]) => year).filter(year => !gdpYears.has(year)), [
+    1949, 1950, 1951, 1955, 1960, 1965, 1970, 1971, 1972, 1973, 1974, 1975, 1976, 1977,
+  ]);
 });

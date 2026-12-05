@@ -310,6 +310,23 @@
   text-underline-offset: 3px;
 }
 
+@media screen and (prefers-color-scheme: dark) {
+  .oa-markets {
+    --market-ink: var(--ink);
+    --market-muted: var(--muted);
+    --market-paper: var(--paper);
+    --market-surface: var(--sheet);
+    --market-line: var(--line);
+    --market-wash: var(--wash);
+    --market-teal: #70d4c5;
+    --market-copper: #f3af78;
+  }
+
+  .oa-markets :where(button, input, select) { border-color: var(--control-border); }
+  .oa-markets button[aria-pressed="true"] { background: var(--selected-bg); border-color: var(--selected-edge); color: var(--ink); }
+  .oa-markets :where(button, input, select, summary, a, .market-scroll):focus-visible { outline-color: var(--copper); }
+}
+
 @container market (max-width: 510px) {
   .oa-markets .market-lookup {
     grid-template-columns: minmax(0, 1fr);

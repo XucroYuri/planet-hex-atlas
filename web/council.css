@@ -1,12 +1,14 @@
 .oa-council {
-  --council-ink: #153e47;
-  --council-paper: #faf9f0;
-  --council-sheet: #fffef8;
-  --council-muted: #50645e;
-  --council-rule: #cbd7ce;
-  --council-wash: #edf1e8;
-  --council-green: #226558;
-  --council-copper: #90492e;
+  --council-ink: light-dark(#153e47, var(--ink, #edf4ef));
+  --council-paper: light-dark(#faf9f0, var(--paper, #10242b));
+  --council-sheet: light-dark(#fffef8, var(--sheet, #18343c));
+  --council-muted: light-dark(#50645e, var(--muted, #b7c9c4));
+  --council-rule: light-dark(#cbd7ce, var(--line, #516a6d));
+  --council-wash: light-dark(#edf1e8, var(--wash, #24454d));
+  --council-green: light-dark(#226558, var(--green, #80d8bd));
+  --council-copper: light-dark(#90492e, var(--copper, #ffd18b));
+  --council-control: light-dark(#839b90, var(--control-border, #789699));
+  --council-primary: light-dark(var(--council-ink), var(--council-green));
   --council-number: ui-monospace, "SF Mono", Consolas, monospace;
   container: council / inline-size;
   display: grid;
@@ -30,7 +32,7 @@
   margin: 0;
 }
 
-.oa-council :where(h2, h3) {
+.oa-council :where(h3) {
   font: 700 1.2rem/1.25 "Songti SC", "Noto Serif CJK SC", SimSun, serif;
 }
 
@@ -41,7 +43,7 @@
 .oa-council :where(button, input, select) {
   min-height: 44px;
   max-width: 100%;
-  border: 1px solid #839b90;
+  border: 1px solid var(--council-control);
   border-radius: 5px;
   padding: 7px 10px;
   color: inherit;
@@ -49,7 +51,8 @@
   font: inherit;
 }
 
-.oa-council button {
+.oa-council button,
+.oa-council summary {
   cursor: pointer;
   font-weight: 700;
 }
@@ -70,13 +73,24 @@
 }
 
 .oa-council .council-primary {
-  border-color: var(--council-ink);
-  background: var(--council-ink);
+  border-color: var(--council-primary);
+  background: var(--council-primary);
   color: var(--council-sheet);
 }
 
 .oa-council .council-primary:hover:not(:disabled) {
-  background: var(--council-green);
+  background: light-dark(var(--council-green), var(--council-ink));
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  .oa-council { color-scheme: dark; }
+
+  .oa-council button:disabled {
+    border-color: var(--council-rule);
+    background: var(--council-wash);
+    color: var(--council-muted);
+    opacity: 1;
+  }
 }
 
 .oa-council label {
@@ -101,18 +115,13 @@
   gap: 12px 20px;
   padding: clamp(15px, 2.4vw, 24px);
   border-radius: 8px;
-  background: var(--council-ink);
-  color: var(--council-paper);
-}
-
-.oa-council .council-header h2 {
-  margin-block-end: 5px;
-  font-size: clamp(24px, 4vw, 32px);
+  background: light-dark(var(--council-ink), var(--council-wash));
+  color: light-dark(var(--council-paper), var(--council-ink));
 }
 
 .oa-council .council-clock {
   padding: 4px 9px;
-  border: 1px solid #a5b9b1;
+  border: 1px solid light-dark(#a5b9b1, var(--council-control));
   border-radius: 4px;
   white-space: nowrap;
 }
@@ -138,11 +147,15 @@
   font-size: 13px;
 }
 
-.oa-council .council-origin {
+.oa-council .council-origin,
+.oa-council .council-lens-controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: end;
   gap: 8px;
+}
+
+.oa-council .council-origin {
+  align-items: end;
 }
 
 .oa-council .council-origin-data {
@@ -168,11 +181,16 @@
   font-weight: 500;
 }
 
-.oa-council .council-heading {
+.oa-council .council-heading,
+.oa-council .council-beliefs > div,
+.oa-council .council-signal-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
+}
+
+.oa-council .council-heading {
   gap: 4px 12px;
 }
 
@@ -183,7 +201,7 @@
   gap: 12px;
 }
 
-.oa-council :where([data-branch="a"], [data-branch="b"]) {
+.oa-council :where([data-branch="a"]) {
   --council-branch-color: var(--council-green);
 }
 
@@ -268,12 +286,6 @@
   background: var(--council-branch-color);
 }
 
-.oa-council .council-lens-controls {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
 .oa-council :where(.council-lens, .council-record, .council-details > div) {
   display: grid;
   gap: 8px;
@@ -281,10 +293,6 @@
 }
 
 .oa-council .council-beliefs > div {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
   gap: 4px 8px;
   padding-block: 6px;
   border-block-end: 1px solid var(--council-rule);
@@ -334,10 +342,6 @@
 }
 
 .oa-council .council-signal-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
   gap: 3px 8px;
 }
 
@@ -360,8 +364,6 @@
 .oa-council summary {
   align-content: center;
   min-height: 44px;
-  cursor: pointer;
-  font-weight: 700;
 }
 
 .oa-council pre {

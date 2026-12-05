@@ -3,6 +3,28 @@ import { continentName } from './i18n-places.js';
 
 export { esc } from './i18n.js';
 
+export function htmlElement(document, tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function svgElement(document, tag, attributes, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function ensureStylesheet(document, href) {
+  if ([...document.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === href)) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  document.head.append(link);
+}
+
 export const DATA = new URL('../data/', import.meta.url);
 export const TILE_KM = { 2: 183, 3: 69, 4: 26 };
 export function localizeMetric(metric) {
@@ -29,7 +51,10 @@ export const CONTINENTS = Object.fromEntries([
 ].map(name => [name, continentName(name)]));
 export const LANDING_CITIES = ['1850147', '1796236', '5128581', '2643743', '360630', '3448439'];
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-export const wrap = (lon) => ((lon + 180) % 360 + 360) % 360 - 180;
+export function wrap(lon) {
+  const angle = lon % 360;
+  return angle >= 180 ? angle - 360 : angle < -180 ? angle + 360 : angle + 0;
+}
 export const near = (lon, center) => center + wrap(lon - center);
 const compact = numberFormat({ notation: 'compact', maximumFractionDigits: 1 });
 const decimal = numberFormat({ maximumFractionDigits: 2 });
@@ -50,20 +75,36 @@ export function coordinates(lat, lon) {
   return `\u2066${angle.format(Math.abs(lat))}°${lat < 0 ? 'S' : 'N'}  ${angle.format(Math.abs(lon))}°${lon < 0 ? 'W' : 'E'}\u2069`;
 }
 
-export async function load(name, binary = false, attempts = 3) {
+export function downloadBlob(blob, filename, { parent, delay = 1000 } = {}) {
+  const doc = parent?.ownerDocument ?? document;
+  const browser = doc.defaultView;
+  const url = browser.URL.createObjectURL(blob);
+  const link = doc.createElement('a');
+  link.href = url;
+  link.download = filename;
+  if (parent) {
+    link.hidden = true;
+    parent.append(link);
+  }
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    browser.setTimeout(() => browser.URL.revokeObjectURL(url), delay);
+  }
+}
+
+export async function load(name, binary = false, attempts = 3, signal) {
   const url = new URL(name, DATA);
   for (let attempt = 1; ; attempt += 1) {
+    let response;
     try {
-      const response = await fetch(url);
-      // A missing asset will not appear on retry; transient failures and 5xx may.
-      if (!response.ok) {
-        if (response.status < 500 || attempt >= attempts) throw new Error(`HTTP ${response.status}: ${name}`);
-        throw Object.assign(new Error(`HTTP ${response.status}: ${name}`), { retryable: true });
-      }
+      response = await fetch(url, { signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${name}`);
       return binary ? await response.arrayBuffer() : await response.json();
     } catch (error) {
-      if (error?.retryable === false || attempt >= attempts) throw error;
-      if (error instanceof Error && /^HTTP 4\d\d/.test(error.message)) throw error;
+      const permanentStatus = response && !response.ok && response.status < 500;
+      if (signal?.aborted || attempt >= attempts || error?.retryable === false || permanentStatus) throw error;
       await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
     }
   }
@@ -89,13 +130,22 @@ export function unpack(buffer) {
   });
 }
 
+function tileBand(value, origin, last) {
+  const index = clamp(Math.floor((value - origin) / 20), 0, last);
+  // Adding the offset can round an immediately preceding float onto the edge.
+  return index > 0 && value < origin + 20 * index ? index - 1 : index;
+}
+
 export function tileKey(lat, lon) {
-  return `${clamp(Math.floor((lat + 90) / 20), 0, 8)}-${Math.floor((wrap(lon) + 180) / 20)}`;
+  return `${tileBand(lat, -90, 8)}-${tileBand(wrap(lon), -180, 17)}`;
 }
 
 export function cellValue(cell, lens) {
   if (lens.id === 'gridPop') return cell.land > 0 || cell.pop > 0 ? cell.pop : null;
-  if (lens.id === 'density') return cell.land > 0 || cell.pop > 0 ? cell.pop / h3.cellArea(cell.id, 'km2') : null;
+  if (lens.id === 'density') {
+    if (cell.density === undefined) cell.density = cell.land > 0 || cell.pop > 0 ? cell.pop / h3.cellArea(cell.id, 'km2') : null;
+    return cell.density;
+  }
   if (lens.id === 'height') return cell.elevation;
   return null;
 }

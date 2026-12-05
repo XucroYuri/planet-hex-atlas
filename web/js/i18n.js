@@ -102,7 +102,7 @@ let supplemental = {};
 export async function loadLocalePack() {
   if (locale === 'zh-CN' || locale === 'en') return;
   try {
-    const response = await fetch(new URL(`../locales/${locale}.json`, import.meta.url));
+    const response = await fetch(new URL(`../locales/${locale}.json`, import.meta.url), { signal: AbortSignal.timeout(6000) });
     if (!response.ok) throw Error('Locale file unavailable');
     const data = await response.json();
     if (data.locale !== locale || !data.entries || typeof data.entries !== 'object') throw Error('Invalid locale file');

@@ -21,9 +21,12 @@ const until = async (condition, description) => {
   assert.fail(description);
 };
 
-test('地区、时段、年点和回测联动，地图及双语契约可独立集成', {
+const domOptions = {
   skip: !JSDOM && 'jsdom is optional. Set HISTORY_TEST_DOM_MODULE to its installed module path.',
-}, async context => {
+};
+const readArchive = async path => JSON.parse(await readFile(new URL(`../web/data/history/${path}`, import.meta.url)));
+
+function openWorkbench(context) {
   const { window } = new JSDOM('<!doctype html><html><head></head><body><main></main></body></html>', {
     url: 'https://atlas.test/',
   });
@@ -41,6 +44,11 @@ test('地区、时段、年点和回测联动，地图及双语契约可独立�
     controls(name).dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   const click = target => target.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  return { window, host, element, controls, change, click, calls };
+}
+
+test('地区、时段、年点和回测联动，地图及双语契约可独立集成', domOptions, async context => {
+  const { window, host, element, controls, change, click, calls } = openWorkbench(context);
   const activeYear = () => element('svg .hl-selected')?.dataset.year;
   const publishedYears = () => host.querySelectorAll('svg .hl-point').length;
   const regions = [];
@@ -105,4 +113,96 @@ test('地区、时段、年点和回测联动，地图及双语契约可独立�
   assert.ok(element('.hl-sites a[href^="https://doi.org/"]'));
   click(element('.hl-site button'));
   assert.deepEqual(regions, ['USA', 'MAR']);
+});
+
+test('真实分片的年点与表格缺口组成完整历年分区，SVG 仅连接同源相邻点', domOptions, async context => {
+  const { host, element, controls, change, click } = openWorkbench(context);
+  await renderHistory(host, { country: 'CHN', locale: 'en-US' });
+  const yearAt = label => {
+    if (label === 'Era boundary') return 0;
+    const match = /^(\d+) (BCE|CE)$/.exec(label);
+    assert.ok(match, label);
+    return match[2] === 'BCE' ? 1 - Number(match[1]) : Number(match[1]);
+  };
+  const calendar = date => date < 0 ? 1 + date : date;
+  const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
+  const { areas } = await readArchive('catalog.json');
+  const archiveEnd = Math.max(...Object.values(areas.WORLD.coverage).map(([, last]) => last));
+  const cases = [
+    ['CHN', 'officialPopulation', 'all', -10000, archiveEnd, 'Official release', 'NBS · yearbook table 2-1 / annual communiqués'],
+    ['CHN', 'officialPopulation', 'industrial', 1800, 1949, 'Official release', 'NBS · yearbook table 2-1 / annual communiqués'],
+    ['CHN', 'population', 'all', -10000, archiveEnd, 'Estimate', ''],
+    ['VAT', 'population', 'all', -10000, archiveEnd, 'Estimate', ''],
+    ['WORLD', 'cropland', 'ancient', -10000, 499, 'Estimate', 'HYDE 3.3 · DataHub'],
+    ['HYDE_CHN', 'cropland', 'all', -10000, archiveEnd, 'Estimate', 'HYDE 3.2 · Table 2'],
+    ['USA', 'census', 'modern', 1950, archiveEnd, 'Observed census count', 'U.S. Census Bureau'],
+  ];
+  for (const [id, metric, period, start, end, kind, credit] of cases) {
+    const all = (await readArchive(`series/${id}.json`))[metric];
+    const points = all.filter(([date]) => start <= date && date <= end);
+    change('region', id);
+    change('metric', metric);
+    change('period', period);
+    const label = `${id}/${metric}/${period}`;
+    const table = () => element('.hl-series-body > .hl-table-wrap > table');
+    await until(() => table(), `${label} table did not render`);
+    assert.equal(table().caption.textContent, 'Calendar-year series');
+    assert.deepEqual([...table().tHead.rows[0].cells].map(cell => [cell.scope, cell.textContent]), [
+      ['col', 'Year or interval'], ['col', 'Published value'], ['col', 'Data type'], ['col', 'Source'],
+    ]);
+    const pointsByYear = new Map(points);
+    const dates = points.map(([date]) => String(date));
+    const rows = [...table().tBodies[0].rows];
+    const marks = [...host.querySelectorAll('svg .hl-point')];
+    assert.deepEqual(marks.map(mark => mark.dataset.year), dates, label);
+    assert.deepEqual([...controls('year').options].map(option => option.value), dates, label);
+    assert.deepEqual(rows.filter(row => row.dataset.year).map(row => row.dataset.year), dates, label);
+
+    const timeline = [];
+    const sources = [];
+    let previousMissing = false;
+    for (const row of rows) {
+      const [time, value, status, source] = [...row.cells].map(cell => cell.textContent);
+      const date = Number(row.dataset.year);
+      if (row.dataset.year === undefined) {
+        assert.equal(row.className, 'hl-missing-row', label);
+        assert.deepEqual([value, status, source], ['—', 'Missing', '—'], label);
+        assert.equal(previousMissing, false, label);
+        const [first, last = first] = time.split(' to ').map(yearAt);
+        assert.ok(last >= first, label);
+        for (let missing = first; missing <= last; missing++) timeline.push(missing);
+        previousMissing = true;
+      } else {
+        assert.equal(yearAt(time), calendar(date), label);
+        assert.equal(value, number.format(pointsByYear.get(date)), label);
+        assert.equal(status, kind, label);
+        const expectedSource = credit || (date < 1800 ? 'OWID · HYDE period'
+          : date < 1950 || id === 'VAT' ? 'OWID · Gapminder period' : 'OWID · UN WPP period');
+        assert.equal(source, expectedSource, label);
+        sources.push(expectedSource);
+        timeline.push(calendar(date));
+        previousMissing = false;
+      }
+    }
+    assert.deepEqual(timeline, Array.from({ length: calendar(end) - calendar(start) + 1 }, (_, i) => calendar(start) + i), label);
+    const commands = element('svg .hl-line').getAttribute('d').match(/[ML]/g);
+    assert.deepEqual(commands, points.map(([date], i) => i > 0
+      && calendar(date) - calendar(points[i - 1][0]) === 1 && sources[i] === sources[i - 1] ? 'L' : 'M'), label);
+    assert.ok(marks.every(mark => mark.localName === (metric === 'census' ? 'rect' : 'circle')), label);
+    assert.equal(controls('year').value, dates.at(-1), label);
+    click(marks[0]);
+    assert.equal(controls('year').value, dates[0], label);
+    const checkSelection = () => {
+      assert.equal(element('svg .hl-selected').dataset.year, dates[0], label);
+      const row = element('tr.hl-selected');
+      assert.equal(row.dataset.year, dates[0], label);
+      assert.equal(row.querySelector('button').getAttribute('aria-pressed'), 'true', label);
+      assert.match(element('.hl-readout').textContent, new RegExp(sources[0]), label);
+    };
+    checkSelection();
+    if (controls('cutoff').options.length > 1) {
+      change('cutoff', controls('cutoff').options[0].value);
+      checkSelection();
+    }
+  }
 });

@@ -1,5 +1,6 @@
 import { esc, formatCount as count, formatPercent, formatYear, getLocale, htmlText, msg, numberFormat, yearLabel } from './i18n.js';
 import { countryName } from './i18n-places.js';
+import { ensureStylesheet } from './data.js';
 import {
   advanceCouncil, checkProposal, COUNCIL_RULES, createCouncil, observeCouncil,
 } from './council-model.js';
@@ -16,14 +17,6 @@ const signed = numberFormat({ maximumFractionDigits: 0, signDisplay: 'exceptZero
 const countryOrder = new Intl.Collator(getLocale());
 const pointText = (value) => msg('{count} 点', { count: count(value) });
 const roundText = (value) => msg('第 {round} 轮', { round: count(value) });
-
-function installStyles(document) {
-  if (Array.from(document.querySelectorAll('link[rel="stylesheet"]')).some(link => link.href === STYLESHEET)) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = STYLESHEET;
-  document.head.append(link);
-}
 
 function markup() {
   const routes = BRANCHES.map(({ id, name }) => `<option value="${id}">${htmlText(name)}</option>`).join('');
@@ -62,6 +55,7 @@ function markup() {
     <div class="council-actions">
       <button type="button" class="council-primary" data-action="advance">${htmlText('推进 1 年')}</button>
       <button type="button" data-action="reset">${htmlText('重置两线')}</button>
+      <button type="button" data-action="undo" hidden>${htmlText('恢复上次议事')}</button>
     </div>
     <p class="council-note council-status" data-view="status" role="status"></p>
   </section>
@@ -219,7 +213,7 @@ function recordMarkup(entry, originYear) {
 
 export function renderCouncil(host, ctx) {
   const document = host.ownerDocument;
-  installStyles(document);
+  ensureStylesheet(document, STYLESHEET);
   const root = document.createElement('div');
   root.className = 'oa-council';
   root.lang = getLocale();
@@ -239,18 +233,69 @@ export function renderCouncil(host, ctx) {
   const yearField = field('year');
   const seedField = field('seed');
   const recordField = field('record');
+  const undoButton = action('undo');
   const regionOptions = [...countries].map(([id, country]) => [id, countryName(country)])
     .sort((first, second) => countryOrder.compare(first[1], second[1]));
   const defaultRegion = countries.has(String(ctx.country?.id)) ? String(ctx.country.id) : String(ctx.countries[0].id);
+  const defaultYear = years.includes(ctx.year) ? ctx.year : years[0];
   setOptions(document, regionField, regionOptions, defaultRegion);
-  setOptions(document, yearField, years.map(year => [year, yearLabel(year)]), years.includes(ctx.year) ? ctx.year : years[0]);
+  setOptions(document, yearField, years.map(year => [year, yearLabel(year)]), defaultYear);
 
   let start;
   let states;
   let view;
+  let previousExperiment;
+
+  const originForm = root.querySelector('.council-origin');
+  const adoptButton = originForm.querySelector('button[type=submit]');
+  function sameOrigin() {
+    return start?.origin.region === regionField.value && start.origin.year === Number(yearField.value)
+      && start.origin.seed === seedField.value.trim();
+  }
+  function clearUndo() {
+    previousExperiment = null;
+    undoButton.hidden = true;
+  }
+
+  function hasTrackEdits() {
+    return states.a.round > 0 || BRANCHES.some(({ id, opening }) => field(`policy-${id}`).value !== opening);
+  }
+
+  function rememberExperiment(trigger) {
+    clearUndo();
+    const { region, year, seed } = start.origin;
+    const editedOrigin = region !== defaultRegion || year !== defaultYear || seed !== seedField.defaultValue;
+    if (!hasTrackEdits() && !(trigger === adoptButton && editedOrigin)) return;
+    previousExperiment = {
+      start, states, trigger, record: recordField.value,
+      policies: Object.fromEntries(BRANCHES.map(({ id }) => [id, field(`policy-${id}`).value])),
+    };
+    trigger.after(undoButton);
+    undoButton.hidden = false;
+    undoButton.focus();
+  }
+
+  function renderOrigin() {
+    const { region, year } = start.origin;
+    const country = countries.get(region);
+    slot('origin').textContent = msg('当前起点 {country} · {year} 年。人口仅供查阅，比例以整数点进入物质起点。', {
+      country: countryName(country), year: formatYear(year),
+    });
+    slot('measurements').innerHTML = Object.entries(MEASUREMENTS).map(([id, name]) => {
+      const data = start.measurements[id];
+      const observed = id === 'pop' ? ctx.value(country.id, id, year) : data.observed;
+      const value = !Number.isFinite(observed) ? msg('缺少该年观测')
+        : id === 'pop' ? `${number.format(observed)} ${msg('人')}` : formatPercent(observed);
+      const rule = data?.source === 'fictional'
+        ? `<small>${data.reason === 'outside-range' ? `${htmlText('超出游戏范围')} · ` : ''}${htmlText('游戏假设采用 {value}', { value: formatPercent(data.used) })}</small>` : '';
+      const code = ctx.metrics?.find(metric => metric.id === id)?.code;
+      return `<div><dt>${htmlText(name)}${code ? `<small>${esc(code)}</small>` : ''}</dt><dd>${esc(value)}${rule}</dd></div>`;
+    }).join('');
+  }
 
   function adoptOrigin() {
-    const country = countries.get(regionField.value);
+    if (sameOrigin()) return;
+    const region = regionField.value;
     const year = Number(yearField.value);
     const seed = seedField.value.trim();
     if (!seed) {
@@ -258,23 +303,16 @@ export function renderCouncil(host, ctx) {
       seedField.reportValidity();
       return;
     }
-    const observed = Object.fromEntries(Object.keys(MEASUREMENTS).map(id => {
+    const country = countries.get(region);
+    const observed = id => {
       const value = ctx.value(country.id, id, year);
-      return [id, Number.isFinite(value) ? value : null];
-    }));
-    start = createCouncil({ region: regionField.value, year, seed, urban: observed.urban, electric: observed.electric });
-    slot('origin').textContent = msg('当前起点 {country} · {year} 年。人口仅供查阅，比例以整数点进入物质起点。', {
-      country: countryName(country), year: formatYear(year),
-    });
-    slot('measurements').innerHTML = Object.entries(MEASUREMENTS).map(([id, name]) => {
-      const value = observed[id] === null ? msg('缺少该年观测')
-        : id === 'pop' ? `${number.format(observed[id])} ${msg('人')}` : formatPercent(observed[id]);
-      const data = start.measurements[id];
-      const rule = data?.source === 'fictional'
-        ? `<small>${data.reason === 'outside-range' ? `${htmlText('超出游戏范围')} · ` : ''}${htmlText('游戏假设采用 {value}', { value: formatPercent(data.used) })}</small>` : '';
-      const code = ctx.metrics?.find(metric => metric.id === id)?.code;
-      return `<div><dt>${htmlText(name)}${code ? `<small>${esc(code)}</small>` : ''}</dt><dd>${esc(value)}${rule}</dd></div>`;
-    }).join('');
+      return Number.isFinite(value) ? value : null;
+    };
+    const next = createCouncil({ region, year, seed, urban: observed('urban'), electric: observed('electric') });
+    if (start) rememberExperiment(adoptButton);
+    start = next;
+    renderOrigin();
+    adoptButton.disabled = true;
     restart(msg('已采用起点。'));
   }
 
@@ -291,27 +329,28 @@ export function renderCouncil(host, ctx) {
         `<li data-result="${rule.ok ? 'passed' : 'blocked'}">${esc(rule.reason)}</li>`).join('');
     }
     action('advance').disabled = !allowed;
+    action('reset').disabled = !hasTrackEdits();
   }
 
   function showRecord() {
     slot('record').innerHTML = recordMarkup(view.history[Number(recordField.value) - 1], start.year);
   }
 
-  function renderObservation(followLatest = false) {
+  function renderObservation(selectedRound) {
     view = observeCouncil(states[field('branch').value], field('role').value);
-    if (followLatest) {
+    if (selectedRound !== undefined) {
       const rounds = view.history.map(({ round, year }) => [round, `${roundText(round)} · ${yearLabel(year)}`]).reverse();
-      setOptions(document, recordField, rounds.length ? rounds : [[0, msg('起始年')]], view.round);
+      setOptions(document, recordField, rounds.length ? rounds : [[0, msg('起始年')]], selectedRound);
     }
     slot('lens').innerHTML = lensMarkup(view, start.year);
     showRecord();
   }
 
-  function refresh(status) {
+  function refresh(status, selectedRound = states.a.round) {
     const { year, round } = states.a;
     slot('clock').textContent = `${yearLabel(year)} · ${round ? roundText(round) : msg('起点')}`;
     renderChoices();
-    renderObservation(true);
+    renderObservation(selectedRound);
     slot('goals').innerHTML = comparisonMarkup(start, states);
     slot('replay').textContent = JSON.stringify({
       modelVersion: start.modelVersion,
@@ -328,23 +367,52 @@ export function renderCouncil(host, ctx) {
     refresh(status);
   }
 
-  root.querySelector('form').addEventListener('submit', event => {
+  originForm.addEventListener('submit', event => {
     event.preventDefault();
     adoptOrigin();
+  });
+  originForm.addEventListener('input', () => {
+    clearUndo();
+    adoptButton.disabled = sameOrigin();
   });
   seedField.addEventListener('input', () => seedField.setCustomValidity(''));
   seedField.addEventListener('invalid', () => {
     if (seedField.validity.valueMissing) seedField.setCustomValidity(msg('请输入实验种子。'));
   });
-  for (const { id } of BRANCHES) field(`policy-${id}`).addEventListener('change', renderChoices);
+  for (const { id } of BRANCHES) {
+    field(`policy-${id}`).addEventListener('change', () => {
+      clearUndo();
+      renderChoices();
+    });
+  }
   field('branch').addEventListener('change', () => renderObservation());
   field('role').addEventListener('change', () => renderObservation());
   recordField.addEventListener('change', showRecord);
   action('advance').addEventListener('click', () => {
     states = Object.fromEntries(BRANCHES.map(({ id }) => [id, advanceCouncil(states[id], field(`policy-${id}`).value)]));
+    clearUndo();
     refresh(msg('两线已推进至 {year} 年。', { year: formatYear(states.a.year) }));
   });
-  action('reset').addEventListener('click', () => restart(msg('两线已回到共同起点。')));
+  action('reset').addEventListener('click', event => {
+    rememberExperiment(event.currentTarget);
+    restart(msg('两线已回到共同起点。'));
+  });
+  undoButton.addEventListener('click', () => {
+    if (!previousExperiment) return;
+    const { policies, record, trigger } = previousExperiment;
+    ({ start, states } = previousExperiment);
+    clearUndo();
+    if (trigger === adoptButton) {
+      regionField.value = start.origin.region;
+      yearField.value = start.origin.year;
+      seedField.value = start.origin.seed;
+      adoptButton.disabled = true;
+      renderOrigin();
+    }
+    for (const { id } of BRANCHES) field(`policy-${id}`).value = policies[id];
+    refresh(msg('已恢复上次议事。'), record);
+    (trigger.disabled ? seedField : trigger).focus();
+  });
   action('replay').addEventListener('click', () => {
     states = Object.fromEntries(BRANCHES.map(({ id }) => [
       id, states[id].ledger.reduce((state, entry) => advanceCouncil(state, entry.policy), createCouncil(start.origin)),

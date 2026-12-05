@@ -9,6 +9,27 @@ const input = { region: 'CHN', year: 2020, seed: 'atlas-1', urban: 65, electric:
 const start = (overrides = {}) => createCouncil({ ...input, ...overrides });
 const run = (state, actions) => actions.reduce(advanceCouncil, state);
 const jsonCopy = value => JSON.parse(JSON.stringify(value));
+const policies = Object.keys(COUNCIL_RULES.policies);
+const roles = Object.keys(COUNCIL_RULES.roles);
+
+function* objectsIn(value) {
+  yield value;
+  for (const item of Object.values(value)) {
+    if (item && typeof item === 'object') yield* objectsIn(item);
+  }
+}
+
+function freezeJSON(value) {
+  for (const object of objectsIn(value)) Object.freeze(object);
+  return value;
+}
+
+function sampleWith(seed) {
+  return choices => {
+    seed = seed * 48271 % 2147483647;
+    return choices[seed % choices.length];
+  };
+}
 
 test('入口可作为 ES module 导入，起点和规则具有明确版本', () => {
   assert.equal(typeof renderCouncil, 'function');
@@ -215,3 +236,178 @@ test('暂缓可连续推进 120 年，收支恒等且点数和目标有界', () 
   }
   assert.deepEqual(run(createCouncil(state.origin), actions), state);
 });
+
+test('年份逐一推进到最后一个安全整数，边界仍可观察和复演', () => {
+  const last = Number.MAX_SAFE_INTEGER;
+  for (const distance of [0, 1, 2, 121]) {
+    const origin = start({ year: last - distance });
+    let state = origin;
+    for (let i = 0; i < distance; i++) {
+      const policy = i === distance - 1 ? 'survey' : 'hold';
+      assert.equal(checkProposal(state, policy).ok, true);
+      const next = advanceCouncil(state, policy);
+      assert.ok(Number.isSafeInteger(next.year));
+      assert.equal(next.year - state.year, 1);
+      state = next;
+    }
+    const restored = freezeJSON(jsonCopy(state));
+    assert.equal(observeCouncil(restored, 'workers').year, last);
+    assert.deepEqual(run(createCouncil(restored.origin), restored.ledger.map(entry => entry.policy)), restored);
+    for (const policy of policies) {
+      const review = checkProposal(restored, policy);
+      assert.equal(review.ok, false, `year=${last}, policy=${policy}`);
+      assert.throws(() => advanceCouncil(restored, policy), { name: 'RangeError', message: review.reason });
+    }
+  }
+});
+
+function assertTurnBounds(state, policy, next) {
+  const entry = next.ledger.at(-1);
+  assert.ok(Number.isSafeInteger(next.year));
+  assert.equal(next.year - state.year, 1);
+  assert.equal(next.round, state.round + 1);
+  assert.equal(next.year, state.origin.year + next.round);
+  assert.deepEqual([entry.round, entry.year, entry.policy], [next.round, next.year, policy]);
+
+  const { cost, effects } = COUNCIL_RULES.policies[policy];
+  const { capacity, recovery } = COUNCIL_RULES.budget;
+  const remaining = state.budget - cost;
+  const closing = Math.min(capacity, remaining + recovery);
+  assert.ok(remaining >= 0 && closing <= capacity);
+  assert.equal(next.budget, closing);
+  assert.deepEqual(entry.budget, { opening: state.budget, spent: cost, restored: closing - remaining, closing });
+  for (const [goal, before] of Object.entries(state.goals)) {
+    const after = Math.max(0, Math.min(100, before + (effects?.[goal] ?? 0)));
+    assert.equal(next.goals[goal], after);
+    assert.deepEqual(entry.goals[goal], { before, after, change: after - before });
+  }
+  for (const role of roles) {
+    const { support, thresholds } = next.circles[role];
+    assert.deepEqual(thresholds, state.circles[role].thresholds);
+    assert.ok([...Object.values(support), ...Object.values(thresholds)]
+      .every(value => Number.isInteger(value) && value >= 0 && value <= 100));
+  }
+}
+
+function assertSignalHistory(state) {
+  const visible = Object.fromEntries(roles.map(role => [role, state.ledger.map(() => [])]));
+  const pending = new Map();
+  const reached = new Set();
+  let lastSurvey = -Infinity;
+  for (const { round, policy, signals } of state.ledger) {
+    const relief = round - lastSurvey <= COUNCIL_RULES.survey.rounds ? COUNCIL_RULES.survey.relief : 0;
+    if (policy === 'survey') lastSurvey = round;
+    const sources = [];
+    for (const event of signals) {
+      const { wave, policy, edge, from, to, hop, sentAt, arrivesAt, strength, status } = event;
+      const route = { wave, policy, edge, from, to, hop, sentAt, arrivesAt };
+      const packet = { ...route, strength };
+      const key = `${wave}/${edge}`;
+      if (status === 'sent') {
+        assert.equal(sentAt, round);
+        pending.set(key, packet);
+        visible[from][round - 1].push({ ...packet, status, knownAt: sentAt, direction: 'outgoing' });
+        continue;
+      }
+      assert.equal(arrivesAt, round);
+      assert.deepEqual(pending.get(key), packet);
+      pending.delete(key);
+      const { score, support, threshold, reason } = event;
+      const repeated = reached.has(`${wave}/${to}`);
+      const passed = !repeated && score >= threshold;
+      const link = COUNCIL_RULES.edges.find(link => link.id === edge);
+      assert.equal(threshold, state.circles[to].thresholds[policy] - relief + link.barrier);
+      assert.equal(score, support + strength);
+      assert.equal(status, passed ? 'passed' : 'blocked');
+      assert.equal(reason, repeated ? 'already-reached' : passed ? 'threshold-met' : 'threshold-missed');
+      if (passed) {
+        reached.add(`${wave}/${to}`);
+        sources.push({ wave, policy, from: to, strength, hop });
+      }
+      visible[to][round - 1].push({ ...packet, status, reason, score, support, threshold, knownAt: arrivesAt, direction: 'incoming' });
+      const receiptAt = arrivesAt + COUNCIL_RULES.signal.receiptDelay;
+      if (receiptAt <= state.round) {
+        visible[from][receiptAt - 1].push({ ...route, status, reason, knownAt: receiptAt, direction: 'receipt' });
+      }
+    }
+    const { sponsor } = COUNCIL_RULES.policies[policy];
+    if (sponsor) {
+      reached.add(`${round}/${sponsor}`);
+      sources.push({ wave: round, policy, from: sponsor, strength: COUNCIL_RULES.signal.strength, hop: 0 });
+    }
+    const expectedSends = sources.flatMap(source => COUNCIL_RULES.edges.filter(edge => edge.from === source.from)
+      .map(edge => ({
+        wave: source.wave, policy: source.policy, edge: edge.id, from: edge.from, to: edge.to,
+        hop: source.hop + 1, strength: Math.max(0, source.strength - edge.loss),
+        sentAt: round, arrivesAt: round + edge.delay, status: 'sent',
+      })));
+    assert.deepEqual(signals.filter(event => event.status === 'sent'), expectedSends);
+  }
+  assert.ok([...pending.values()].every(packet => packet.arrivesAt > state.round));
+  assert.deepEqual(new Map(state.waves.flatMap(wave => wave.pending.map(packet => [`${wave.id}/${packet.edge}`, packet]))), pending);
+  for (const role of roles) {
+    const view = observeCouncil(state, role);
+    assert.deepEqual(view.history.map(entry => entry.signals), visible[role], role);
+  }
+}
+
+test('预算允许时持续采用工坊议案，目标和态度可到达两端', () => {
+  let state = start();
+  for (let i = 0; i < 121; i++) {
+    const policy = checkProposal(state, 'industry').ok ? 'industry' : 'hold';
+    const next = advanceCouncil(state, policy);
+    assertTurnBounds(state, policy, next);
+    state = next;
+  }
+  assert.equal(state.goals.jobs, 100);
+  assert.equal(state.goals.habitat, 0);
+  assert.equal(state.circles.workers.support.industry, 100);
+  assert.equal(state.circles.workers.support.services, 0);
+});
+
+test('含在途信号、回执与调研的状态和各返回值之间均无对象别名', () => {
+  const state = run(start(), ['services', 'survey', 'survey']);
+  const seen = new Set(objectsIn(state));
+  const outputs = [advanceCouncil(state, 'hold'), ...roles.map(role => observeCouncil(state, role))];
+  for (const output of outputs) {
+    for (const object of new Set(objectsIn(output))) {
+      assert.ok(!seen.has(object));
+      seen.add(object);
+    }
+  }
+});
+
+for (let seed = 1; seed <= 12; seed++) {
+  test(`生成合法行动分叉并核对收支、属性与逐圈信号 · 种子 ${seed}`, () => {
+    const sample = sampleWith(seed);
+    const measurements = [null, -1, -0, 0.5, 42, 99.5, 100, 101];
+    const turns = 24;
+    const origin = start({
+      seed: seed % 2 ? seed : `议事-${seed}`, year: sample([1, 2020, Number.MAX_SAFE_INTEGER - turns]),
+      urban: sample(measurements), electric: sample(measurements),
+    });
+    let state = freezeJSON(origin);
+    for (let i = 0; i < turns; i++) {
+      const relief = state.ledger.slice(-COUNCIL_RULES.survey.rounds).some(entry => entry.policy === 'survey')
+        ? COUNCIL_RULES.survey.relief : 0;
+      const legal = [];
+      for (const policy of policies) {
+        const { cost, sponsor } = COUNCIL_RULES.policies[policy];
+        const circle = state.circles[sponsor];
+        const allowed = state.budget >= cost && (!sponsor || circle.support[policy] + relief >= circle.thresholds[policy]);
+        assert.equal(checkProposal(state, policy).ok, allowed, `round=${i}, policy=${policy}`);
+        if (allowed) {
+          const next = advanceCouncil(state, policy);
+          assertTurnBounds(state, policy, next);
+          legal.push(next);
+        } else {
+          assert.throws(() => advanceCouncil(state, policy), RangeError);
+        }
+      }
+      state = freezeJSON(sample(legal));
+      assertSignalHistory(state);
+    }
+    const log = jsonCopy({ origin: origin.origin, actions: state.ledger.map(entry => entry.policy) });
+    assert.deepEqual(run(createCouncil(log.origin), log.actions), state);
+  });
+}

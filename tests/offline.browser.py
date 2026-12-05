@@ -27,11 +27,20 @@ def main(url):
         # Second online load lets the worker cache the shell and immutable assets.
         page.reload(wait_until='networkidle')
         ready(page)
-        page.wait_for_timeout(1000)
+        release = page.evaluate('async () => (await fetch("/release.json")).json()')
+        assert release['snapshot']
         context.set_offline(True)
         page.reload(wait_until='domcontentloaded')
         ready(page)
         expect(page.locator('#legend')).to_be_visible()
+        assert page.evaluate('async () => (await fetch("/release.json")).json()') == release
+        missing = page.evaluate('''async () => {
+          try {
+            const response = await fetch('/release.json?uncached-offline-manifest');
+            return [response.status, response.headers.get('content-type')];
+          } catch (error) { return error.name; }
+        }''')
+        assert missing == 'TypeError', missing
         context.set_offline(False)
         assert not errors, errors[:3]
         browser.close()

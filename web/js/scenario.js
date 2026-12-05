@@ -5,10 +5,10 @@ import {
 } from './sim-model.js';
 import { formatCount, formatPercent, formatYear, getLocale, htmlText, msg, numberFormat, yearLabel } from './i18n.js';
 import { countryName } from './i18n-places.js';
+import { downloadBlob, ensureStylesheet, htmlElement as element, svgElement } from './data.js';
 
 const STORAGE_KEY = 'orbis-atlas.scenario.v1';
 const STYLESHEET = new URL('../scenario.css', import.meta.url).href;
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const number = numberFormat({ maximumFractionDigits: 2 });
 const compact = numberFormat({ notation: 'compact', maximumFractionDigits: 1 });
 const signedNumber = numberFormat({ maximumFractionDigits: 2, signDisplay: 'exceptZero' });
@@ -19,28 +19,6 @@ const countryOrder = new Intl.Collator(getLocale());
 const listFormat = new Intl.ListFormat(getLocale());
 const advanceText = (years) => msg('推进 {years} 年', { years: formatCount(years) });
 let instance = 0;
-
-function element(document, tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function svgElement(document, tag, attributes, text) {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function installStyles(document) {
-  if (Array.from(document.querySelectorAll('link[rel="stylesheet"]')).some(link => link.href === STYLESHEET)) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = STYLESHEET;
-  document.head.append(link);
-}
 
 function budgetDescription(allocation) {
   return SECTORS.map(({ id, name }) => `${msg(name)} ${formatCount(allocation[id])}`).join(' / ');
@@ -137,6 +115,7 @@ function panelMarkup(prefix) {
       <button type="button" data-action="export">${htmlText('导出 JSON')}</button>
       <button type="button" data-action="import">${htmlText('导入复演')}</button>
       <button type="button" data-action="reset">${htmlText('清空轨迹')}</button>
+      <button type="button" data-action="undo" hidden>${htmlText('恢复上次推演')}</button>
       <input type="file" name="import" accept=".json,application/json" hidden>
     </div>
     <p class="oas-note" data-role="file-status" role="status"></p>
@@ -287,7 +266,7 @@ function draftNumber(value) {
 export function renderScenario(host, ctx) {
   const document = host.ownerDocument;
   const browser = document.defaultView;
-  installStyles(document);
+  ensureStylesheet(document, STYLESHEET);
   const root = element(document, 'div', 'oa-scenario');
   root.lang = getLocale();
   host.replaceChildren(root);
@@ -322,14 +301,17 @@ export function renderScenario(host, ctx) {
   const floorField = field('forest-floor');
   const timeline = field('timeline');
   const upload = field('import');
+  const undoButton = action('undo');
   const storageStatus = role('storage-status');
 
   let storage;
+  let savedExperiment;
   let state;
   let trajectories;
   let verified = true;
   let charts = [];
   let importRequest = 0;
+  let previousExperiment;
 
   function matchesMap(observation) {
     const country = countries.get(observation.countryId);
@@ -341,9 +323,9 @@ export function renderScenario(host, ctx) {
 
   try {
     storage = browser.localStorage;
-    const saved = storage.getItem(STORAGE_KEY);
-    if (saved) {
-      const restored = decodeExperiment(JSON.parse(saved));
+    savedExperiment = storage.getItem(STORAGE_KEY);
+    if (savedExperiment) {
+      const restored = decodeExperiment(JSON.parse(savedExperiment));
       verified = matchesMap(restored.state.observation);
       ({ state, trajectories } = restored);
     }
@@ -358,10 +340,16 @@ export function renderScenario(host, ctx) {
     trajectories = createRun(observation);
   }
 
-  function save() {
+  function save(viewOnly = false) {
     if (!storage) return;
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(encodeExperiment(state)));
+      if (storage.getItem(STORAGE_KEY) !== savedExperiment) {
+        if (!viewOnly) storageStatus.textContent = msg('浏览器本地保存失败，可导出 JSON 保留进度。');
+        return;
+      }
+      const serialized = JSON.stringify(encodeExperiment(state));
+      storage.setItem(STORAGE_KEY, serialized);
+      savedExperiment = serialized;
       storageStatus.textContent = '';
     } catch {
       storageStatus.textContent = msg('浏览器本地保存失败，可导出 JSON 保留进度。');
@@ -376,7 +364,29 @@ export function renderScenario(host, ctx) {
     return countryField.value !== state.observation.countryId || Number(yearField.value) !== state.observation.year;
   }
 
-  function renderOriginControls() {
+  function beginEdit() {
+    ++importRequest;
+    previousExperiment = null;
+    undoButton.hidden = true;
+  }
+
+  function rememberExperiment(trigger) {
+    beginEdit();
+    const { observation, draft } = state;
+    const editedDraft = draft.forestFloor !== '' || BRANCHES.some(({ id, budget }) =>
+      SECTORS.some(sector => draft.allocations[id][sector.id] !== String(budget[sector.id])));
+    const editedOrigin = !verified || observation.countryId !== String(defaultCountry.id) || observation.year !== defaultYear;
+    // Adopting commits the pending selection. Other replacements can displace an uncommitted selection.
+    const selection = trigger !== action('adopt') && selectionChanged()
+      ? { countryId: countryField.value, year: Number(yearField.value) } : null;
+    if (!elapsed() && !editedDraft && !editedOrigin && !selection) return;
+    previousExperiment = { state, trajectories, verified, selection, trigger };
+    trigger.after(undoButton);
+    undoButton.hidden = false;
+    undoButton.focus();
+  }
+
+  function renderOriginControls(selection = state.observation) {
     const { observation, draft } = state;
     const options = countryOptions.map(country => {
       const option = element(document, 'option', '', countryName(country));
@@ -389,7 +399,7 @@ export function renderScenario(host, ctx) {
       options.push(archived);
     }
     countryField.replaceChildren(...options);
-    countryField.value = observation.countryId;
+    countryField.value = selection.countryId;
 
     const yearsToShow = years.has(observation.year) ? yearOptions : [...yearOptions, observation.year];
     yearField.replaceChildren(...yearsToShow.map(year => {
@@ -398,7 +408,7 @@ export function renderScenario(host, ctx) {
       option.value = year;
       return option;
     }));
-    yearField.value = observation.year;
+    yearField.value = selection.year;
 
     for (const { id } of BRANCHES) {
       for (const sector of SECTORS) branchControls[id].fields[sector.id].value = draft.allocations[id][sector.id];
@@ -557,8 +567,8 @@ export function renderScenario(host, ctx) {
     status.classList.toggle('oas-error', error);
   }
 
-  function refreshExperiment() {
-    renderOriginControls();
+  function refreshExperiment(selection) {
+    renderOriginControls(selection);
     renderObservation();
     renderTrajectories();
     setAdvanceMessage(renderPlan());
@@ -568,6 +578,7 @@ export function renderScenario(host, ctx) {
     const plan = planFromFields();
     const result = advanceRun(trajectories, amount, plan);
     if (result.advanced) {
+      beginEdit();
       trajectories = result.trajectories;
       state.phases.push({ years: result.advanced, ...plan });
       state.cursor = elapsed();
@@ -591,20 +602,36 @@ export function renderScenario(host, ctx) {
   }
 
   refreshExperiment();
+  undoButton.addEventListener('click', () => {
+    if (!previousExperiment) return;
+    const { trigger, selection } = previousExperiment;
+    ({ state, trajectories, verified } = previousExperiment);
+    beginEdit();
+    refreshExperiment(selection ?? state.observation);
+    save();
+    role(trigger === action('adopt') ? 'origin-change' : 'file-status').textContent = msg('已恢复上次推演。');
+    (trigger.disabled ? countryField : trigger).focus();
+  });
   for (const control of [countryField, yearField]) {
-    control.addEventListener('change', () => setAdvanceMessage(renderPlan()));
+    control.addEventListener('change', () => {
+      beginEdit();
+      setAdvanceMessage(renderPlan());
+    });
   }
-  action('adopt').addEventListener('click', () => {
+  action('adopt').addEventListener('click', event => {
     const observation = readObservation(ctx, countries.get(countryField.value), Number(yearField.value));
+    rememberExperiment(event.currentTarget);
     state = { ...state, observation, phases: [], cursor: 0 };
     verified = true;
     trajectories = createRun(observation);
     refreshExperiment();
+    role('file-status').textContent = '';
     save();
   });
   for (const { id } of BRANCHES) {
     for (const sector of SECTORS) {
       branchControls[id].fields[sector.id].addEventListener('input', event => {
+        beginEdit();
         state.draft.allocations[id][sector.id] = event.currentTarget.value;
         setAdvanceMessage(renderPlan());
         save();
@@ -612,6 +639,7 @@ export function renderScenario(host, ctx) {
     }
   }
   floorField.addEventListener('input', () => {
+    beginEdit();
     state.draft.forestFloor = floorField.value;
     setAdvanceMessage(renderPlan());
     save();
@@ -621,16 +649,17 @@ export function renderScenario(host, ctx) {
   timeline.addEventListener('input', () => {
     state.cursor = Number(timeline.value);
     renderCursor();
-    save();
+    save(true);
   });
   action('replay').addEventListener('click', () => {
     trajectories = replayRun(state.observation, state.phases);
     state.cursor = 0;
     renderTrajectories();
-    save();
+    save(true);
     role('file-status').textContent = msg('已按年度方案记录复演。拖动年份可查看结果。');
   });
-  action('reset').addEventListener('click', () => {
+  action('reset').addEventListener('click', event => {
+    rememberExperiment(event.currentTarget);
     state = { ...state, phases: [], cursor: 0 };
     trajectories = createRun(state.observation);
     renderTrajectories();
@@ -649,16 +678,8 @@ export function renderScenario(host, ctx) {
       assumption: msg(metric.assumption),
     }));
     const blob = new browser.Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = browser.URL.createObjectURL(blob);
-    const anchor = element(document, 'a');
-    anchor.href = url;
     const filenameId = state.observation.countryId.replace(/[^a-z0-9_-]/gi, '_');
-    anchor.download = `orbis-scenario-${filenameId}-${state.observation.year}.json`;
-    anchor.hidden = true;
-    root.append(anchor);
-    anchor.click();
-    anchor.remove();
-    browser.setTimeout(() => browser.URL.revokeObjectURL(url), 1000);
+    downloadBlob(blob, `orbis-scenario-${filenameId}-${state.observation.year}.json`, { parent: root });
     role('file-status').textContent = msg('已生成 JSON，包含起点、模型系数、年度方案和逐年结果。');
   });
   action('import').addEventListener('click', () => upload.click());
@@ -668,16 +689,23 @@ export function renderScenario(host, ctx) {
     if (!file) return;
     const request = ++importRequest;
     const connected = root.isConnected;
+    const isCurrent = () => request === importRequest && !ctx.signal?.aborted && (!connected || root.isConnected);
     try {
-      const restored = decodeExperiment(JSON.parse(await file.text()));
-      if (request !== importRequest || (connected && !root.isConnected)) return;
-      verified = matchesMap(restored.state.observation);
-      ({ state, trajectories } = restored);
-      refreshExperiment();
+      const contents = await file.text();
+      if (!isCurrent()) return;
+      const restored = decodeExperiment(JSON.parse(contents));
+      const matches = matchesMap(restored.state.observation);
+      const sameExperiment = JSON.stringify(encodeExperiment(restored.state)) === JSON.stringify(encodeExperiment(state));
+      if (!sameExperiment || selectionChanged() || matches !== verified) {
+        rememberExperiment(action('import'));
+        ({ state, trajectories } = restored);
+        verified = matches;
+        refreshExperiment();
+      }
       save();
       role('file-status').textContent = msg('已导入并按存档方案复演。');
     } catch {
-      if (request === importRequest) {
+      if (isCurrent()) {
         role('file-status').textContent = msg('导入失败。请使用此版本实验室导出的有效 JSON。');
       }
     }

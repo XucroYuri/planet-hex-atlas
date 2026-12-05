@@ -1,26 +1,12 @@
-// City-tile art: the city-centre hex (a village, or a pseudo-isometric street grid that grows from a small town into
-// a dense skyline), the capital's domed landmark, the small marker used for cities when hexes are too small for a
-// tile, and the suburban-fringe art that terrain.js can stamp on urban cells.
+// City-tile art: the city-centre hex, the capital's domed landmark, and the marker used at low zoom.
 //
-// Interface (used by render/map.js, render/art/terrain.js and web/dev/gallery.js):
-//
-//   cityTileVisible(city, Rpx) → bool     is the city drawn at all at this zoom (small towns vanish zoomed out)
-//   cityIsDot(city, Rpx) → bool           drawn as a dot (true) or as a full tile (false)
-//   cityClass(population) → {id, ...}     size class: village, town, city, metropolis, megalopolis
-//   metroSpill(w) → Map(cell → pseudo-city)  urban neighbours of 1.5M+ metros drawn as smaller city tiles (map.js);
-//                                         terrain.js leaves them bare like real city cells
-//   drawCityTile(ctx, city, x, y, R, {Rpx, s, lod, selected, stateColor, seed})
+//   drawCityTile(ctx, city, x, y, R, {Rpx, s, lod, stateColor, seed})
 //     ctx        2D context in WORLD transform (km; s css px per km applied)
 //     city       a cities.json record (uses population, capital/id via world.js isCapital)
 //     x, y, R    hex centre and radius in km
 //     Rpx        hex radius in css px; s css px per km; lod "far"|"mid"|"near"|"close" (optional)
-//     selected   true for the selected city; the selection ring itself is drawn by render/map.js drawOverlay
 //     stateColor [r, g, b] of the owning state (rim, accent roofs, crowns, steeples, water towers, dot)
 //     seed       per-city integer for deterministic variation (map.js passes city.cell)
-//   Draws a dot or a tile according to cityIsDot(); the caller checks cityTileVisible() first.
-//   SUBURB_ART = {ground, build}: sprite definitions {box, paint(g, upx, v, kind)} in R units (1 unit = the hex
-//     radius, kind "" or "small"), the same shape as terrain.js SPRITES entries: ground = lawn, cul-de-sac roads,
-//     a parking lot or a school field; build = rows of houses, tree clumps, a strip mall or a school.
 //
 // How a city tile is made:
 //   village      6-10 houses along one or two country roads, a church with a steeple or a water tower, garden
@@ -42,43 +28,12 @@
 import { hash01 } from "../../hex.js";
 import { css, mix, shade } from "../../color.js";
 import { isCapital } from "../../world.js";
-import { COVER } from "../../terrain.js";
 import { lodFor } from "./lod.js";
 import { rng } from "./sprites.js";
 
 /** Cities draw as a dot (on top of the terrain) rather than a full tile when hexes are small. */
-export const cityIsDot = (city, Rpx) =>
+const cityIsDot = (city, Rpx) =>
   Rpx < 9 || (Rpx < 18 && city.population < 2.5e5) || (Rpx < 26 && city.population < 1e5);
-
-// --- metro spill ----------------------------------------------------------------------------------------------
-const SPILL_MIN_POP = 1.5e6;
-const spills = new WeakMap(); // world → Map(cell → pseudo-city)
-/** Neighbour hexes of big metros drawn as smaller city tiles: 1 for 1.5M+, 2 for 5M+, the most developed urban ones. */
-export function metroSpill(w) {
-  let out = spills.get(w);
-  if (out) return out;
-  out = new Map();
-  const { grid } = w, dev = w.pct?.developed;
-  for (const [cell, city] of w.cityByCell) {
-    if (!(city.population >= SPILL_MIN_POP)) continue;
-    const cand = [];
-    for (let d = 0; d < 6; d++) {
-      const j = grid.neighbour(cell, d);
-      if (j < 0 || w.water[j] || w.cityByCell.has(j) || out.has(j) || w.cover[j] !== COVER.URBAN) continue;
-      cand.push([j, dev ? dev[j] || 0 : 50]);
-    }
-    cand.sort((a, b) => b[1] - a[1]);
-    const n = city.population >= 5e6 ? 2 : 1;
-    cand.slice(0, n).forEach(([j], k) => {
-      out.set(j, { id: `spill-${j}`, name: city.name, capital: false, of: city, population: (city.population >= 5e6 ? 9e5 : 5e5) / (k + 1) });
-    });
-  }
-  spills.set(w, out);
-  return out;
-}
-
-/** Zoomed far out only the big cities show at all. */
-export const cityTileVisible = (city, Rpx) => !(Rpx < 9 && city.population < (Rpx < 6 ? 1e6 : 2.5e5));
 
 // --- size classes --------------------------------------------------------------------------------------------------
 //   extent   how far (hex apothem = 1) the paved pad reaches
@@ -90,7 +45,7 @@ export const cityTileVisible = (city, Rpx) => !(Rpx < 9 && city.population < (Rp
 //   grey     how grey the lawn base of the hex is (0 green … 1 concrete)
 //   fringe   houses and trees on the unpaved rest of the hex
 //   civic    one block becomes a church / meeting house
-export const CITY_CLASSES = [
+const CITY_CLASSES = [
   { id: "village", min: 0, village: true },
   { id: "town", min: 1.5e5, extent: 0.66, lot: 0.2, core: 0.9, mid: 0.55, height: 0.2, park: 0.05, ragged: 0.4, grey: 0.08, fringe: true, civic: true },
   { id: "city", min: 4e5, extent: 0.8, lot: 0.18, core: 0.66, mid: 0.33, height: 0.44, park: 0.06, ragged: 0.32, grey: 0.14, fringe: true, civic: true },
@@ -99,7 +54,7 @@ export const CITY_CLASSES = [
 ];
 const LOT_MIN_PX = 5.5;
 
-export function cityClass(population) {
+function cityClass(population) {
   let c = CITY_CLASSES[0];
   for (const k of CITY_CLASSES) if (population >= k.min) c = k;
   return c;
@@ -1180,306 +1135,6 @@ function drawPlaza(p, x, y, bh, accent) {
   }
 }
 
-// --- suburban fringe art (for terrain.js urban cells) --------------------------------------------------------------
-// Drawn in R units (1 = hex radius) around the cell centre; upx = device px per unit; v = variant; kind "small" is the
-// compact version used on hills. The plan (roads, houses, trees, amenity) is shared by the ground and build sprites.
-
-const SUB_ROOFS = [[164, 71, 58], [107, 111, 122], [138, 90, 60], [79, 93, 110], [179, 107, 69], [91, 74, 68], [128, 64, 54]];
-const SUB_WALLS = [[239, 230, 210], [226, 215, 189], [216, 223, 224], [240, 220, 192], [230, 225, 214]];
-const suburbPlans = new Map();
-
-function segDist(x, y, a, b) {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const l2 = dx * dx + dy * dy || 1e-9;
-  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2));
-  return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t);
-}
-
-function suburbPlan(v, small) {
-  const key = `${v}|${small ? 1 : 0}`;
-  let plan = suburbPlans.get(key);
-  if (plan) return plan;
-  const r = rng(v * 7349 + (small ? 5 : 11));
-  const lim = small ? 0.5 : 0.82;
-  const inHex = (x, y, m = 0) => hexRho(x, y, 1) <= lim - m;
-  const roads = [], bulbs = [];
-  // A gently winding collector road across the cell.
-  const ang = (r() - 0.5) * 1.0;
-  const ca = Math.cos(ang), sa = Math.sin(ang);
-  const off = (r() - 0.5) * 0.24, wa = 0.04 + r() * 0.05, wp = r() * 6.28;
-  const span = small ? 0.62 : 1.15;
-  const along = (t) => {
-    const nrm = off + wa * Math.sin(t * 2.4 + wp);
-    return [t * ca - nrm * sa, t * sa + nrm * ca];
-  };
-  const collector = [];
-  for (let k = 0; k <= 24; k++) collector.push(along(-span + (2 * span * k) / 24));
-  roads.push(collector);
-  // Cul-de-sacs and loops branching off it, alternating sides.
-  const nb = small ? 1 : 2 + (r() < 0.55 ? 1 : 0);
-  let sideSign = r() < 0.5 ? -1 : 1;
-  for (let b = 0; b < nb; b++) {
-    const t = small ? (r() - 0.5) * 0.3 : -0.5 + (1.0 * (b + 0.5)) / nb + (r() - 0.5) * 0.12;
-    const base = along(t);
-    sideSign = -sideSign;
-    const dir = ang + sideSign * (Math.PI / 2) + (r() - 0.5) * 0.5;
-    const dx = Math.cos(dir), dy = Math.sin(dir);
-    const len = small ? 0.16 : 0.2 + r() * 0.12;
-    const loopC = [base[0] + dx * (len + 0.13), base[1] + dy * (len + 0.13)];
-    if (!small && r() < 0.45 && inHex(loopC[0], loopC[1], 0.14)) {
-      const loop = [];
-      const lx = 0.16, ly = 0.1;
-      for (let k = 0; k <= 20; k++) {
-        const a = (k / 20) * Math.PI * 2;
-        const ex = Math.cos(a) * lx, ey = Math.sin(a) * ly;
-        loop.push([loopC[0] + ex * dx - ey * dy, loopC[1] + ex * dy + ey * dx]);
-      }
-      roads.push(loop);
-      roads.push([base, [base[0] + dx * (len + 0.13 - lx), base[1] + dy * (len + 0.13 - lx)]]);
-    } else {
-      const bend = (r() - 0.5) * 0.08;
-      const mid = [base[0] + dx * len * 0.5 - dy * bend, base[1] + dy * len * 0.5 + dx * bend];
-      const end = [base[0] + dx * len, base[1] + dy * len];
-      roads.push([base, mid, end]);
-      bulbs.push([end[0], end[1], 0.05]);
-    }
-  }
-  const roadDist = (x, y) => {
-    let d = Infinity;
-    for (const R2 of roads) for (let k = 1; k < R2.length; k++) d = Math.min(d, segDist(x, y, R2[k - 1], R2[k]));
-    for (const [bx, by, br] of bulbs) d = Math.min(d, Math.hypot(x - bx, y - by) - br);
-    return d;
-  };
-  // An amenity by the collector: a strip mall with its parking lot, or a school with its playing field.
-  let amenity = null;
-  if (!small) {
-    for (const t of [0.45, -0.45, 0.15, -0.15]) {
-      for (const sg of [1, -1]) {
-        const [cx0, cy0] = along(t);
-        const x = cx0 - sa * sg * 0.17, y = cy0 + ca * sg * 0.17;
-        if (amenity || !inHex(x, y, 0.16)) continue;
-        let clear = Infinity;
-        for (let k = 1; k < roads.length; k++) for (let q = 1; q < roads[k].length; q++) clear = Math.min(clear, segDist(x, y, roads[k][q - 1], roads[k][q]));
-        for (const [bx, by, br] of bulbs) clear = Math.min(clear, Math.hypot(x - bx, y - by) - br);
-        if (clear < 0.17) continue;
-        amenity = { x, y, kind: r() < 0.5 ? "school" : "mall", a: 0.11, b: 0.065 };
-      }
-    }
-  }
-  const inAmenity = (x, y, m) => amenity && Math.abs(x - amenity.x) < 0.17 + m && Math.abs(y - amenity.y) < 0.12 + m;
-  // Houses: both sides of every road, then around the bulbs; nothing too close to a road or another house.
-  const roofs = [pick(SUB_ROOFS, r()), pick(SUB_ROOFS, r()), pick(SUB_ROOFS, r())];
-  const houses = [];
-  const hs = small ? 0.048 : 0.052;
-  const tryHouse = (x, y, ridge) => {
-    if (!inHex(x, y, 0.04) || roadDist(x, y) < 0.062 || inAmenity(x, y, 0.03)) return;
-    for (const h of houses) if (Math.hypot(h.x - x, h.y - y) < 0.098) return;
-    houses.push({ x, y, s: hs * (0.9 + r() * 0.2), ridge, wall: pick(SUB_WALLS, r()), roof: roofs[Math.floor(r() * 3)] });
-  };
-  for (const R2 of roads) {
-    let carry = 0.05;
-    for (let k = 1; k < R2.length; k++) {
-      const [ax, ay] = R2[k - 1], [bx, by] = R2[k];
-      const sl = Math.hypot(bx - ax, by - ay);
-      if (!sl) continue;
-      const tx = (bx - ax) / sl, ty = (by - ay) / sl;
-      const ridge = Math.abs(tx * 0.866 + ty * 0.5) >= Math.abs(-tx * 0.866 + ty * 0.5) ? 0 : 1;
-      let d = carry;
-      for (; d < sl; d += 0.106) {
-        const x = ax + tx * d, y = ay + ty * d;
-        tryHouse(x - ty * 0.088, y + tx * 0.088, ridge);
-        tryHouse(x + ty * 0.088, y - tx * 0.088, ridge);
-      }
-      carry = d - sl;
-    }
-  }
-  for (const [bx, by, br] of bulbs) {
-    for (let k = 0; k < 5; k++) {
-      const a = (k / 5) * Math.PI * 2 + r() * 0.4;
-      tryHouse(bx + Math.cos(a) * (br + 0.08), by + Math.sin(a) * (br + 0.08), k % 2);
-    }
-  }
-  // Tree clumps in the gaps, plus a few yard trees.
-  const trees = [];
-  const tryTree = (x, y) => {
-    if (!inHex(x, y, 0.02) || roadDist(x, y) < 0.045 || inAmenity(x, y, 0)) return;
-    for (const h of houses) if (Math.hypot(h.x - x, h.y - y) < 0.07) return;
-    for (const t of trees) if (Math.hypot(t.x - x, t.y - y) < 0.045) return;
-    trees.push({ x, y, h: 0.06 + r() * 0.025, conifer: r() < 0.22 });
-  };
-  const nc = small ? 2 : 4 + Math.floor(r() * 3);
-  for (let c = 0; c < nc; c++) {
-    let cx = 0, cy = 0;
-    for (let tries = 0; tries < 14; tries++) {
-      cx = (r() - 0.5) * 1.5 * lim;
-      cy = (r() - 0.5) * 1.6 * lim;
-      if (inHex(cx, cy, 0.06) && roadDist(cx, cy) > 0.09) break;
-    }
-    const n = 3 + Math.floor(r() * 4);
-    for (let k = 0; k < n; k++) tryTree(cx + (r() - 0.5) * 0.2, cy + (r() - 0.5) * 0.15);
-  }
-  for (const h of houses) if (r() < 0.3) tryTree(h.x + (r() - 0.5) * 0.06, h.y - 0.075);
-  // Lawn tone varies by variant.
-  const lawn = shade(mix([116, 152, 80], [146, 156, 92], r()), (r() - 0.5) * 0.12);
-  plan = { lim, roads, bulbs, houses, trees, amenity, lawn };
-  suburbPlans.set(key, plan);
-  return plan;
-}
-
-function paintSuburbGround(g, upx, v, kind) {
-  const plan = suburbPlan(v, kind === "small");
-  const px = 1 / upx;
-  const small = kind === "small";
-  g.save();
-  hexPath(g, 0, 0, 1, small ? 0.92 : 1.01);
-  g.clip();
-  // Lawn over the cell (edge to edge, so neighbouring suburbs merge instead of showing a hex mosaic) with a
-  // feathered edge, then soft tone variation.
-  g.save();
-  g.shadowColor = css(plan.lawn, 0.85);
-  g.shadowBlur = Math.max(1, 0.07 * upx);
-  hexPath(g, 0, 0, 1, small ? plan.lim + 0.05 : 0.97);
-  g.fillStyle = css(plan.lawn, 0.9);
-  g.fill();
-  g.restore();
-  const rr = rng(v * 131 + 7);
-  for (let k = 0; k < 5; k++) {
-    const mx = (rr() - 0.5) * 1.3 * plan.lim, my = (rr() - 0.5) * 1.3 * plan.lim, mr = 0.18 + rr() * 0.2;
-    const mg = g.createRadialGradient(mx, my, 0, mx, my, mr);
-    const c = k % 2 ? "40,64,22" : "232,238,190";
-    mg.addColorStop(0, `rgba(${c},.13)`);
-    mg.addColorStop(1, `rgba(${c},0)`);
-    g.fillStyle = mg;
-    g.fillRect(mx - mr, my - mr, 2 * mr, 2 * mr);
-  }
-  // Amenity ground: a parking lot with stalls, or a playing field with a track.
-  const am = plan.amenity;
-  if (am) {
-    if (am.kind === "mall") {
-      const F = foot(am.x, am.y + 0.035, am.a + 0.05, am.b + 0.06);
-      fillPoly(g, F, "rgba(118,116,110,.92)");
-      if (upx > 50) {
-        g.beginPath();
-        const [N, E, S, W] = F;
-        for (let q = 1; q < 8; q++) {
-          const t = q / 8;
-          g.moveTo(W[0] + (S[0] - W[0]) * t, W[1] + (S[1] - W[1]) * t);
-          g.lineTo(W[0] + (S[0] - W[0]) * t + (N[0] - W[0]) * 0.35, W[1] + (S[1] - W[1]) * t + (N[1] - W[1]) * 0.35);
-        }
-        g.strokeStyle = "rgba(235,232,220,.55)";
-        g.lineWidth = px;
-        g.stroke();
-      }
-    } else {
-      const [ox, oy] = iso(0, am.b + 0.09);
-      const F = foot(am.x + ox, am.y + oy, am.a + 0.02, 0.075);
-      fillPoly(g, F, "rgba(132,178,88,.95)");
-      const cx = am.x + ox, cy = am.y + oy;
-      g.beginPath();
-      g.ellipse(cx, cy, 0.09, 0.045, 0, 0, Math.PI * 2);
-      g.strokeStyle = "rgba(196,110,84,.8)";
-      g.lineWidth = Math.max(px * 1.2, 0.012);
-      g.stroke();
-      fillPoly(g, foot(am.x, am.y, am.a + 0.03, am.b + 0.03), "rgba(150,146,136,.85)");
-    }
-  }
-  suburbRoads(g, plan, px);
-  g.restore();
-}
-
-/** The plan's roads: a dark casing, then the light surface; cul-de-sac bulbs as discs. */
-function suburbRoads(g, plan, px) {
-  g.lineCap = "round";
-  g.lineJoin = "round";
-  const roadP = new Path2D();
-  for (const R2 of plan.roads) {
-    roadP.moveTo(R2[0][0], R2[0][1]);
-    for (let k = 1; k < R2.length; k++) roadP.lineTo(R2[k][0], R2[k][1]);
-  }
-  const bulbP = new Path2D();
-  for (const [bx, by, br] of plan.bulbs) {
-    bulbP.moveTo(bx + br, by);
-    bulbP.arc(bx, by, br, 0, Math.PI * 2);
-  }
-  const casing = Math.max(0.05, px * 2.4), surface = Math.max(0.034, px * 1.4);
-  g.strokeStyle = "rgba(70,66,58,.55)";
-  g.lineWidth = casing;
-  g.stroke(roadP);
-  g.save();
-  g.lineWidth = casing - surface;
-  g.strokeStyle = "rgba(70,66,58,.55)";
-  g.stroke(bulbP);
-  g.restore();
-  g.strokeStyle = "#b8b4a8";
-  g.lineWidth = surface;
-  g.stroke(roadP);
-  g.fillStyle = "#b8b4a8";
-  g.fill(bulbP);
-}
-
-function paintSuburbBuild(g, upx, v, kind) {
-  const plan = suburbPlan(v, kind === "small");
-  const px = 1 / upx;
-  if (kind === "small") {
-    // the small (hill) version has no ground sprite under it: its own roads, kept to its little patch
-    g.save();
-    hexPath(g, 0, 0, 1, plan.lim + 0.08);
-    g.clip();
-    suburbRoads(g, plan, px);
-    g.restore();
-  }
-  const items = [];
-  const shadows = new Path2D();
-  for (const h of plan.houses) {
-    const a = h.ridge === 0 ? h.s : h.s * 0.72, b = h.ridge === 0 ? h.s * 0.72 : h.s;
-    const F = foot(h.x, h.y, a, b);
-    const hw = Math.max(h.s * 0.55, px * 2), hr = Math.max(h.s * 0.45, px * 1.5);
-    poly(shadows, shadowOf(F, hw + hr * 0.6));
-    items.push({ y: h.y, draw: () => gable(g, F, hw, hr, h.wall, h.roof, h.ridge, upx * h.s > 14 ? px * 0.8 : 0) });
-  }
-  for (const t of plan.trees) {
-    const rad = Math.max(t.h * 0.6, px * 2);
-    items.push({ y: t.y, draw: () => treeShape(g, t.x, t.y, rad, t.conifer, true) });
-  }
-  const am = plan.amenity;
-  if (am) {
-    const F = foot(am.x, am.y, am.a, am.b);
-    const h = am.kind === "mall" ? 0.05 : 0.07;
-    poly(shadows, shadowOf(F, h));
-    items.push({
-      y: am.y,
-      draw: () => {
-        const wall = am.kind === "mall" ? [226, 214, 188] : [178, 96, 72];
-        const [N, E, S, W] = F;
-        const [Nt, Et, St, Wt] = F.map((q) => up(q, h));
-        fillPoly(g, [W, S, St, Wt], css(wall));
-        fillPoly(g, [S, E, Et, St], css(shade(wall, -0.32)));
-        fillPoly(g, [Nt, Et, St, Wt], css(am.kind === "mall" ? [196, 192, 182] : [150, 148, 140]));
-        // a storefront / window band on the lit face
-        const bz = h * 0.35, bh = h * 0.3;
-        fillPoly(g, [up(W, bz), up(S, bz), up(S, bz + bh), up(W, bz + bh)], am.kind === "mall" ? "rgba(60,80,104,.7)" : "rgba(240,236,224,.6)");
-        if (upx > 40) {
-          g.beginPath();
-          poly(g, [W, Wt, Nt, Et, E, S]);
-          g.strokeStyle = "rgba(40,28,18,.35)";
-          g.lineWidth = px * 0.8;
-          g.stroke();
-        }
-      },
-    });
-  }
-  g.fillStyle = "rgba(22,24,12,.24)";
-  g.fill(shadows);
-  items.sort((a, b) => a.y - b.y);
-  for (const it of items) it.draw();
-}
-
-/** Suburban fringe sprites for terrain.js (same shape as its SPRITES entries; boxes in R units). */
-export const SUBURB_ART = Object.freeze({
-  ground: { box: { x0: -0.92, y0: -1.02, x1: 0.92, y1: 1.02 }, paint: paintSuburbGround },
-  build: { box: { x0: -0.92, y0: -1.1, x1: 0.92, y1: 1.0 }, paint: paintSuburbBuild },
-});
-
 // --- sprite cache --------------------------------------------------------------------------------------------------
 // Sprites cover x ∈ [-SX·R, SX·R] and y ∈ [-SY0·R, SY1·R] around the hex centre (towers rise above the hex).
 const SX = 1.0, SY0 = 1.55, SY1 = 1.0;
@@ -1503,15 +1158,6 @@ const newCanvas = (wd, ht) => {
   }
   return new OffscreenCanvas(wd, ht);
 };
-
-/** Drop every cached city sprite (e.g. after changing the art at runtime). */
-export function clearCitySprites() {
-  for (const c of [spriteCache, bigSpriteCache]) {
-    c.map.clear();
-    c.px = 0;
-  }
-  suburbPlans.clear();
-}
 
 const spriteSize = (k, R) => [Math.ceil(2 * SX * R * k), Math.ceil((SY0 + SY1) * R * k)];
 
@@ -1598,7 +1244,7 @@ export function drawCityTile(ctx, city, x, y, R, opts = {}) {
 
 /** The marker used for a city at small zoom: a neutral cream-and-bronze disc on a dark rim (so dots never read as
  *  state-coloured confetti or as resources), ringed for big cities; a gold star for the capital. */
-export function drawCityDot(ctx, x, y, R, { Rpx, s, capital = false, population = 0 }) {
+function drawCityDot(ctx, x, y, R, { Rpx, s, capital = false, population = 0 }) {
   const big = population >= 1.5e6;
   const r = Math.max((big ? 2.8 : 2.1) / s, R * (Rpx < 9 ? (big ? 0.34 : 0.27) : 0.19));
   ctx.beginPath();
@@ -1626,7 +1272,7 @@ export function drawCityDot(ctx, x, y, R, { Rpx, s, capital = false, population 
 }
 
 /** The capital marker used with dots: a small gold star (the full tile has the domed capitol instead). */
-export function drawCapitalLandmark(ctx, x, y, R, { s = 1 } = {}) {
+function drawCapitalLandmark(ctx, x, y, R, { s = 1 } = {}) {
   ctx.beginPath();
   star(ctx, x, y, Math.max(R * 0.2, 3.2 / s));
   ctx.fillStyle = "#ffe08a";

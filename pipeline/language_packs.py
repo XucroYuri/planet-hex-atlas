@@ -6,6 +6,7 @@
 
 import argparse
 import ast
+import csv
 import hashlib
 import json
 import re
@@ -67,6 +68,12 @@ def dictionaries():
     return base,studio
 
 
+def locale_overrides():
+    with (ROOT / 'pipeline/locale_overrides.tsv').open(encoding='utf-8', newline='') as source:
+        rows = csv.DictReader(source, delimiter='\t')
+        return {row.pop('locale'): row for row in rows}
+
+
 def split_text(text):
     return [part for part in TOKENS.split(text) if part]
 
@@ -103,17 +110,19 @@ def main():
     output=ROOT/'web/locales'
     output.mkdir(exist_ok=True);args.cache.mkdir(exist_ok=True,parents=True)
     base,studio=dictionaries()
+    overrides=locale_overrides()
     for language in args.languages:
         if language not in AUTHORED+EXTRA:raise ValueError(language)
         rows = studio if language in AUTHORED else base | studio
         local_cache=args.cache/f'{language}.json'
         cache=json.loads(local_cache.read_text()) if local_cache.exists() else {}
         if language not in ('zh-TW','en','zh-CN'):
-            translate(args.model,spm,language,rows.values(),cache)
+            translate(args.model,spm,language,(en for zh,en in rows.items() if zh not in overrides.get(language, {})),cache)
             local_cache.write_text(json.dumps(cache,ensure_ascii=False))
         translated={}
         for zh,en in rows.items():
-            if language=='zh-TW':value=traditional.convert(zh)
+            if zh in overrides.get(language, {}):value=overrides[language][zh]
+            elif language=='zh-TW':value=traditional.convert(zh)
             elif language=='zh-CN':value=zh
             elif language=='en':value=en
             else:
@@ -128,6 +137,7 @@ def main():
             translated[zh]=value
         document={'locale':language,'method':'OpenCC' if language=='zh-TW' else 'M2M100 offline translation',
                   'model':MODEL,'entries':translated,'englishHash':hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()}
+        if language in overrides: document['overrideKeys'] = list(overrides[language])
         (output/f'{language}.json').write_text(json.dumps(document,ensure_ascii=False,separators=(',',':'))+'\n')
         print(language,len(translated),'entries',flush=True)
 

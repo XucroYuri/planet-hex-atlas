@@ -59,6 +59,21 @@ def main(url):
         page.locator('[data-lens="income"]').click()
         page.wait_for_timeout(500)
         assert page.locator('#legend .legend-missing').count() == 1
+
+        # The world map must regain the same classification after drawing fine tiles.
+        legend = page.locator('#legend')
+        for lens in ('gridPop', 'density'):
+            page.locator('#lens-button').click()
+            page.locator(f'[data-lens="{lens}"]').click()
+            expect(page.locator('#scale-indicator')).to_contain_text('R2')
+            world = legend.inner_html()
+            for scale, level in [(14, 3), (72, 4)]:
+                page.goto(url + f'#projection=flat&lens={lens}&view=31.23,121.47,{scale}')
+                expect(page.locator('#scale-indicator')).to_contain_text(f'R{level}', timeout=30000)
+                assert legend.inner_html() != world, (lens, level)
+                page.get_by_role('button', name='切换为球面').click()
+                expect(page.locator('#scale-indicator')).to_contain_text('R2')
+                assert legend.inner_html() == world, (lens, level, 'stale scale after projection change')
         assert not errors, errors
         browser.close()
         print('Adaptive classification, legend disclosure and palette differentiation passed.')

@@ -1,4 +1,4 @@
-import { esc, load } from './data.js';
+import { esc, load, svgElement } from './data.js';
 import { countryName } from './i18n-places.js';
 
 const CREW = 'https://www.nasa.gov/news-release/nasa-welcomes-record-setting-artemis-ii-moonfarers-back-to-earth/';
@@ -21,7 +21,6 @@ const EVENTS = [
   [2024,'嫦娥六号带回人类首批月球背面样品','Chang’e 6 returned the first samples from the Moon’s far side','https://www.cnsa.gov.cn/'],
   [2026,'阿尔忒弥斯 II 创下载人离地距离纪录','Artemis II set the crewed distance record from Earth',CREW],
 ];
-const SVG = 'http://www.w3.org/2000/svg';
 const EARTH_RECORD_KM = 252756 * 1.609344;
 const C_KMS = 299792.458;
 let pending;
@@ -32,12 +31,7 @@ export function orbitalDistances(point, earth, auKm) {
   const terrestrial = Math.hypot(point[1]-earth[1], point[2]-earth[2], point[3]-earth[3]);
   return { solar, terrestrial, lightHours: terrestrial*auKm/C_KMS/3600 };
 }
-function svg(tag, attributes, text) {
-  const element = document.createElementNS(SVG, tag);
-  for (const [k,v] of Object.entries(attributes)) element.setAttribute(k,String(v));
-  if (text !== undefined) element.textContent=text;
-  return element;
-}
+const svg = (tag, attributes, text) => svgElement(document, tag, attributes, text);
 
 export async function renderSpace(host, ctx) {
   const t = ctx.t;

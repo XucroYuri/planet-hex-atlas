@@ -1,13 +1,15 @@
 .oa-scenario {
-  --oas-ink: #153e47;
-  --oas-paper: #faf9f0;
-  --oas-copper: #b76a3e;
-  --oas-green: #28796d;
-  --oas-sheet: #fffef8;
-  --oas-muted: #50645e;
-  --oas-rule: #cbd7ce;
-  --oas-wash: #edf1e8;
-  --oas-error: #903b27;
+  --oas-ink: light-dark(#153e47, var(--ink, #edf4ef));
+  --oas-paper: light-dark(#faf9f0, var(--paper, #10242b));
+  --oas-copper: light-dark(#b76a3e, var(--copper, #ffd18b));
+  --oas-green: light-dark(#28796d, var(--green, #80d8bd));
+  --oas-sheet: light-dark(#fffef8, var(--sheet, #18343c));
+  --oas-muted: light-dark(#50645e, var(--muted, #b7c9c4));
+  --oas-rule: light-dark(#cbd7ce, var(--line, #516a6d));
+  --oas-wash: light-dark(#edf1e8, var(--wash, #24454d));
+  --oas-control: light-dark(#849c90, var(--control-border, #789699));
+  --oas-primary: light-dark(var(--oas-ink), var(--oas-green));
+  --oas-error: light-dark(#903b27, #ffb4a4);
   --oas-numeric: ui-monospace, "SF Mono", Consolas, monospace;
   container: oa-scenario / inline-size;
   display: grid;
@@ -20,6 +22,10 @@
   color: var(--oas-ink);
   color-scheme: light;
   font: 14px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  .oa-scenario { color-scheme: dark; }
 }
 
 .oa-scenario,
@@ -66,14 +72,18 @@
 
 .oa-scenario label,
 .oa-scenario legend,
-.oa-scenario h4 {
+.oa-scenario h4,
+.oa-scenario .oas-advance-status,
+.oa-scenario .oas-formulas dt {
   font-weight: 650;
 }
 
 .oa-scenario .oas-context,
 .oa-scenario .oas-note,
 .oa-scenario .oas-unit,
-.oa-scenario .oas-muted {
+.oa-scenario .oas-muted,
+.oa-scenario .oas-reading dt,
+.oa-scenario :where(.oas-compare-values dt, .oas-delta, .oas-chart-observed, .oas-chart-empty) {
   color: var(--oas-muted);
   font-size: 0.8125rem;
 }
@@ -90,7 +100,7 @@
 }
 
 .oa-scenario :where(button, input[type="number"], select) {
-  border: 1px solid #849c90;
+  border: 1px solid var(--oas-control);
   border-radius: 5px;
   background-color: var(--oas-sheet);
 }
@@ -121,13 +131,13 @@
 }
 
 .oa-scenario .oas-primary {
-  border-color: var(--oas-ink);
-  background-color: var(--oas-ink);
+  border-color: var(--oas-primary);
+  background-color: var(--oas-primary);
   color: var(--oas-paper);
 }
 
 .oa-scenario .oas-primary:hover:not(:disabled) {
-  background-color: #20535e;
+  background-color: light-dark(#20535e, var(--oas-ink));
 }
 
 .oa-scenario button:disabled {
@@ -174,11 +184,6 @@
   padding: 7px 8px;
   background: var(--oas-paper);
   overflow-wrap: anywhere;
-}
-
-.oa-scenario .oas-reading dt {
-  color: var(--oas-muted);
-  font-size: 0.8125rem;
 }
 
 .oa-scenario .oas-reading dd,
@@ -271,10 +276,6 @@
   gap: 8px;
 }
 
-.oa-scenario .oas-advance-status {
-  font-weight: 650;
-}
-
 .oa-scenario .oas-timeline {
   display: grid;
   gap: 1px;
@@ -337,7 +338,7 @@
 .oa-scenario .oas-future-mark {
   width: 13px;
   height: 9px;
-  border: 1px solid var(--oas-rule);
+  border: 1px solid light-dark(var(--oas-rule), var(--oas-control));
   background: var(--oas-wash);
 }
 
@@ -436,11 +437,6 @@
   border-inline-start: 2px solid var(--oas-path-color);
 }
 
-.oa-scenario :where(.oas-compare-values dt, .oas-delta, .oas-chart-observed, .oas-chart-empty) {
-  color: var(--oas-muted);
-  font-size: 0.8125rem;
-}
-
 .oa-scenario .oas-delta {
   display: block;
   font: 400 0.8125rem/1.35 system-ui, sans-serif;
@@ -498,10 +494,6 @@
   border-top: 1px solid var(--oas-rule);
 }
 
-.oa-scenario .oas-formulas dt {
-  font-weight: 650;
-}
-
 .oa-scenario :where(.oas-formulas code, .oas-equation) {
   font: 0.8125rem/1.5 var(--oas-numeric);
   overflow-wrap: anywhere;
@@ -524,10 +516,6 @@
   .oa-scenario .oas-origin-controls button {
     grid-column: 1 / -1;
     justify-self: start;
-  }
-
-  .oa-scenario :where(.oas-floor, .oas-formulas > div) {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .oa-scenario .oas-floor label {

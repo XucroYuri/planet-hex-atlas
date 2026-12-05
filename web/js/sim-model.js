@@ -126,7 +126,9 @@ function usableValue({ maximum = Infinity }, value) {
 export function createRun(observation) {
   const start = Object.freeze(Object.fromEntries(METRICS.map(metric => {
     const value = observation.values[metric.id];
-    return [metric.id, usableValue(metric, value) ? value : null];
+    if (!usableValue(metric, value)) return [metric.id, null];
+    // JSON.stringify writes -0 as 0. Use that same zero in the live trajectory.
+    return [metric.id, value === 0 ? 0 : value];
   })));
   return Object.fromEntries(PATHS.map(({ id }) => [id, [start]]));
 }
@@ -210,7 +212,15 @@ export function initialDraft() {
   };
 }
 
+function checkArchiveYear(year) {
+  // v1 uses consecutive Number integers for the entire timeline, including future years.
+  if (!Number.isSafeInteger(year) || year > Number.MAX_SAFE_INTEGER - HORIZON) {
+    throw new TypeError(msg('存档的起点观测无效。'));
+  }
+}
+
 export function encodeExperiment({ observation, phases, draft, cursor }, trajectories) {
+  checkArchiveYear(observation?.year);
   const file = { format: FORMAT, modelVersion: MODEL_VERSION, observation, phases, draft, cursor };
   if (trajectories) {
     file.assumptions = {
@@ -229,10 +239,10 @@ export function encodeExperiment({ observation, phases, draft, cursor }, traject
 }
 
 function storedObservation(source) {
+  checkArchiveYear(source?.year);
   if (
     typeof source?.countryId !== 'string' || !source.countryId ||
     typeof source.countryName !== 'string' ||
-    !Number.isSafeInteger(source.year) ||
     !METRICS.every(({ id }) => source.values?.[id] === null || Number.isFinite(source.values?.[id]))
   ) throw new TypeError(msg('存档的起点观测无效。'));
   const values = Object.fromEntries(METRICS.map(({ id }) => [id, source.values[id]]));

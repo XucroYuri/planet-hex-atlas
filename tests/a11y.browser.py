@@ -48,10 +48,10 @@ def close_dialog(page):
     expect(page.locator('#overlay')).not_to_be_visible(timeout=10000)
 
 
-def main(url):
+def main(url, color_scheme='light'):
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='chrome', headless=True)
-        page = browser.new_page(locale='zh-CN', viewport={'width': 1400, 'height': 950})
+        page = browser.new_page(locale='zh-CN', color_scheme=color_scheme, viewport={'width': 1400, 'height': 950})
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
 
@@ -121,4 +121,6 @@ def main(url):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('url')
-    main(parser.parse_args().url.rstrip('/') + '/')
+    parser.add_argument('--theme', choices=['light', 'dark'], default='light')
+    args = parser.parse_args()
+    main(args.url.rstrip('/') + '/', args.theme)

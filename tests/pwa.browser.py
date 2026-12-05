@@ -5,8 +5,9 @@
 """Validate the web app manifest and install icons."""
 import argparse
 import json
+from urllib.parse import parse_qs, urljoin, urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 def main(url):
@@ -22,7 +23,12 @@ def main(url):
         assert data['name'] and data['short_name']
         assert data['start_url'] == '/'
         assert data['display'] == 'standalone'
-        assert data['background_color'] == '#f5f4eb'
+        assert data['background_color'] == data['theme_color'] == '#f5f4eb'
+        for scheme, color in [('dark', '#10242b'), ('light', '#f5f4eb')]:
+            page.emulate_media(color_scheme=scheme)
+            active = page.locator('meta[name="theme-color"]').evaluate_all(
+                'tags => tags.filter(tag => matchMedia(tag.media).matches).map(tag => tag.content)')
+            assert active == [color], (scheme, active)
         assert len(data['icons']) >= 3
         assert data.get('id') == '/'
         shortcuts = data.get('shortcuts') or []
@@ -46,8 +52,24 @@ def main(url):
             assert response.body()[:8] == b'\x89PNG\r\n\x1a\n'
         apple = page.locator('link[rel="apple-touch-icon"]').get_attribute('href')
         assert apple and page.request.get(page.evaluate('href => new URL(href, document.baseURI).href', apple)).ok
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        selectors = {'space': '.space-lab', 'history': '.history-lab', 'sources': '.source-grid'}
+        for shortcut in shortcuts:
+            mode = parse_qs(urlsplit(shortcut['url']).query)['mode'][0]
+            page.goto(urljoin(url, shortcut['url']), wait_until='networkidle', timeout=60000)
+            page.wait_for_selector('#workspace[data-ready="true"]', timeout=60000)
+            expect(page.locator('#overlay')).to_be_visible()
+            expect(page.locator('#overlay')).to_have_attribute('data-mode', mode)
+            expect(page.locator(f'#overlay-body {selectors[mode]}')).to_be_visible(timeout=30000)
+        page.goto(urljoin(url, '/?mode=space&lang=en#mode=sources'), wait_until='networkidle', timeout=60000)
+        expect(page.locator('#overlay')).to_have_attribute('data-mode', 'sources', timeout=60000)
+        page.goto(urljoin(url, '/?mode=invalid'), wait_until='networkidle', timeout=60000)
+        page.wait_for_selector('#workspace[data-ready="true"]', timeout=60000)
+        expect(page.locator('#overlay')).not_to_be_visible()
+        assert not errors, errors[:3]
         browser.close()
-        print('Manifest, icons and apple-touch-icon are valid.')
+        print('Manifest, icons and all shortcuts are valid.')
 
 
 if __name__ == '__main__':

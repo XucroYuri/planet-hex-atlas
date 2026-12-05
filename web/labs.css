@@ -88,3 +88,18 @@
 .space-crewed tbody th { font-weight: 600; }
 .space-crewed td:last-child { text-align: center; }
 .coverage-other .coverage-csv { border: 0; padding: 0 2px; background: transparent; color: #24695f; font: 650 11px var(--mono); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+@media screen and (prefers-color-scheme: dark) {
+  .research-tabs button { border-color: var(--control-border); }
+  .research-tabs button[aria-selected=true] { background: var(--selected-bg); color: var(--ink); border-color: var(--selected-edge); }
+  .research-tabs button[aria-selected=false]:hover { background: var(--wash); }
+  .space-controls, .space-crewed thead th, .coverage-summary thead th { background: var(--wash); }
+  .space-controls select, .space-boundaries input, .coverage-lab select { background: var(--paper); color: var(--ink); border-color: var(--control-border); }
+  .space-plot, .space-launch-chart, .coverage-summary, .data-downloads { background: var(--paper); }
+  .space-grid circle, .space-grid path { stroke: var(--line); }
+  .space-crewed .table-scroll, .coverage-summary .table-scroll { background: var(--sheet); }
+  .space-lab a, .coverage-lab a, .coverage-lab [data-kind], .coverage-other .coverage-csv { color: var(--green); }
+  .hl-verdict { background: var(--sheet); }
+  .hl-verdict-baselineBetter { border-color: var(--hl-baseline); }
+  .hl-verdict-modelBetter { border-color: var(--hl-copper); }
+}

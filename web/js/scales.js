@@ -5,8 +5,6 @@
 // Brewer & Pickle (2002) choropleth classing; Jenks (1967) natural breaks;
 // Ottosson (2020) OKLab; Smith & van der Walt (2015) viridis.
 
-const TAU = Math.PI * 2;
-
 /* ---------- sRGB <-> OKLab ---------- */
 function hexToRgb(hex) {
   const value = hex.replace('#', '');
@@ -111,7 +109,11 @@ function significant(value, digits = 3) {
   return Math.round(value * scale) / scale;
 }
 function sampleSorted(values, limit = 600) {
-  const sorted = values.filter(finite).sort((a, b) => a - b);
+  const present = values.filter(finite);
+  // Native numeric sorting avoids a JS comparator per comparison on large samples.
+  // Keep the stable order of signed zeros when the input distinguishes them.
+  const sorted = present.length > limit && !present.some(value => Object.is(value, -0))
+    ? Float64Array.from(present).sort() : present.sort((a, b) => a - b);
   if (sorted.length <= limit) return sorted;
   const step = sorted.length / limit;
   const out = new Array(limit);
@@ -247,42 +249,32 @@ export function buildScale(values, lens, options = {}) {
   // explicit class instead of a numerically meaningless first interval.
   if (options.zeroClass && !options.suppressZero) {
     const finiteValues = values.filter(finite);
-    const zeros = finiteValues.filter((v) => v === 0).length;
+    const zeros = finiteValues.filter(v => v === 0).length;
     if (zeros > 8 && zeros / finiteValues.length > 0.08) {
-      const positive = finiteValues.filter((v) => v > 0);
+      const positive = finiteValues.filter(v => v > 0);
       if (positive.length > 20) {
-        const base = buildScale(positive, lens, { ...options, zeroClass: false, suppressZero: true });
-        if (base.method !== 'empty') {
-          const zeroColor = base.paletteStops?.[0] ?? '#eef0e6';
-          const colors = [zeroColor, ...base.colors];
-          const classify = (value) => {
-            if (!finite(value)) return -1;
-            if (value === 0) return 0;
-            if (value < 0) return 0;
-            return 1 + base.classify(value);
-          };
-          const entries = [
-            { color: zeroColor, from: 0, to: base.breaks[1] ?? 1, count: zeros, zero: true, last: false },
-            ...base.entries.map((e) => ({ ...e, count: e.count })),
-          ];
-          const counts = entries.map((e) => e.count);
-          return {
-            ...base, colors, entries, counts, classify,
-            colorOf: (v) => { const c = classify(v); return c < 0 ? FALLBACK_COLOR : colors[c]; },
-            breaks: [0, ...base.breaks],
-            domain: [0, base.domain[1]],
-            total: counts.reduce((a, b) => a + b, 0),
-            missing: finiteValues.length - counts.reduce((a, b) => a + b, 0),
-            hasZeroClass: true,
-          };
-        }
+        const base = buildScale(positive, lens, { ...options, zeroClass: false });
+        const zeroColor = base.paletteStops?.[0] ?? '#eef0e6';
+        const colors = [zeroColor, ...base.colors];
+        const classify = value => !finite(value) ? -1 : value <= 0 ? 0 : 1 + base.classify(value);
+        const count = finiteValues.length - positive.length;
+        return {
+          ...base, colors, classify,
+          entries: [{ color: zeroColor, from: 0, to: base.breaks[1] ?? 1, count, zero: true, last: false }, ...base.entries],
+          counts: [count, ...base.counts],
+          colorOf: v => colors[classify(v)] ?? FALLBACK_COLOR,
+          breaks: [0, ...base.breaks], domain: [0, base.domain[1]],
+          total: finiteValues.length, missing: values.length - finiteValues.length, hasZeroClass: true,
+        };
       }
     }
   }
   const sorted = sampleSorted(values, options.sampleLimit ?? 600);
   const palette = options.palette ?? paletteFor(lens);
   if (!sorted.length) {
-    return { method: 'empty', transform: 'none', breaks: [0, 1], colors: [FALLBACK_COLOR], entries: [], classify: () => -1, colorOf: () => FALLBACK_COLOR, palette: 'missing', lens, missingColor: FALLBACK_COLOR, domain: [0, 1] };
+    return { method: 'empty', transform: 'none', breaks: [0, 1], colors: [FALLBACK_COLOR], entries: [], counts: [],
+      total: 0, missing: values.length, classify: () => -1, colorOf: () => FALLBACK_COLOR,
+      palette: 'missing', lens, missingColor: FALLBACK_COLOR, domain: [0, 1] };
   }
   let method = decideMethod(sorted, lens, options);
   let domain;
@@ -328,6 +320,10 @@ export function buildScale(values, lens, options = {}) {
   return finalize(clean, colors, domain, method, transform, lens, values, palette);
 }
 
+export const FIXED_SCALES = Object.freeze({
+  height: { breaks: [-9500, -4000, -1000, 0, 500, 2000, 4000, 6500], palette: 'hypso', method: 'fixed' },
+});
+
 function finalize(edges, colors, domain, method, transform, lens, values, palette) {
   const breaks = edges.length === colors.length + 1 ? edges : uniqueSorted(edges, colors.length);
   const k = breaks.length - 1;
@@ -349,15 +345,11 @@ function finalize(edges, colors, domain, method, transform, lens, values, palett
   const counts = new Array(k).fill(0);
   for (const v of values) { const c = classify(v); if (c >= 0) counts[c]++; }
   const entries = classColors.map((color, i) => ({ color, from: breaks[i], to: breaks[i + 1], count: counts[i], last: i === k - 1 }));
+  const total = counts.reduce((a, b) => a + b, 0);
   return {
     lens, palette: paletteIdFor(lens), paletteStops: palette.stops, method, transform, domain, breaks,
-    colors: classColors, entries, counts, total: counts.reduce((a, b) => a + b, 0),
-    classify, colorOf: (v) => { const c = classify(v); return c < 0 ? FALLBACK_COLOR : classColors[c]; },
-    missingColor: FALLBACK_COLOR, missing: values.length - counts.reduce((a, b) => a + b, 0),
+    colors: classColors, entries, counts, total,
+    classify, colorOf: v => classColors[classify(v)] ?? FALLBACK_COLOR,
+    missingColor: FALLBACK_COLOR, missing: values.length - total,
   };
 }
-
-/* ---------- preset domain scales ---------- */
-export const FIXED_SCALES = Object.freeze({
-  height: { breaks: [-9500, -4000, -1000, 0, 500, 2000, 4000, 6500], palette: 'hypso', method: 'fixed' },
-});

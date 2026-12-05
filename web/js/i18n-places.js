@@ -43,11 +43,21 @@ export function cityName(city) {
 export const siteName = (site) =>
   (site[1] === 3 && locale !== 'zh-CN' ? site[8] : '') || site[2] || site[0];
 
-export function searchKey(value) {
-  return String(value ?? '').normalize('NFKC').toLocaleLowerCase(locale)
-    .normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
-    .replace(/[’‘]/g, "'").replace(/[أإآٱ]/g, 'ا').replace(/[\u0640\u064B-\u065F]/g, '').trim();
+export function createSearchNormalizer(language) {
+  // Turkish, Azerbaijani and Lithuanian have locale-specific Unicode casing rules.
+  const specialCasing = /^(?:tr|az|lt)(?:-|$)/i.test(language);
+  return (value) => {
+    const source = String(value ?? '');
+    // ASCII is unchanged by NFKC, NFD, NFC and the non-ASCII substitutions below.
+    if (!specialCasing && /^[\x00-\x7f]*$/.test(source)) return source.toLowerCase().trim();
+    const normalized = source.normalize('NFKC');
+    return (specialCasing ? normalized.toLocaleLowerCase(language) : normalized.toLowerCase())
+      .normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+      .replace(/[’‘]/g, "'").replace(/[أإآٱ]/g, 'ا').replace(/[\u0640\u064B-\u065F]/g, '').trim();
+  };
 }
+
+export const searchKey = createSearchNormalizer(locale);
 
 export function countrySearchNames(country) {
   if (!aliases.has(country)) {
@@ -60,10 +70,35 @@ export function countrySearchNames(country) {
 
 export function citySearchNames(city) {
   if (!cityAliases.has(city)) {
-    cityAliases.set(city, [...new Set([
-      cityName(city), city[1], city[2], ...Object.values(cityLabels[city[0]] || {}),
-    ].map(searchKey).filter(Boolean))]);
+    const names = new Set([cityName(city), city[1], city[2], ...Object.values(cityLabels[city[0]] || {})]);
+    cityAliases.set(city, [...new Set([...names].map(searchKey).filter(Boolean))]);
   }
   return cityAliases.get(city);
 }
+
+export function createPlaceSearch(entries) {
+  let previousQuery = '';
+  let matches = entries;
+  return (query) => {
+    // Every alias containing the new query also contains any substring of the query.
+    const candidates = previousQuery && query.includes(previousQuery) ? matches : entries;
+    previousQuery = query;
+    matches = [];
+    const ranked = [];
+    for (const entry of candidates) {
+      let score = 0;
+      for (const alias of entry.names) {
+        if (alias === query) { score = 30; break; }
+        const start = alias.indexOf(query);
+        if (start === 0) score = 15;
+        else if (start > 0 && score === 0) score = 3;
+      }
+      if (score === 0) continue;
+      matches.push(entry);
+      ranked.push({ entry, score: score + entry.weight });
+    }
+    return ranked.sort((a, b) => b.score - a.score).slice(0, 14).map(({ entry }) => entry);
+  };
+}
+
 export const continentName = (name) => msg(continents.get(name?.toLowerCase()) || name || '洲别未标注');

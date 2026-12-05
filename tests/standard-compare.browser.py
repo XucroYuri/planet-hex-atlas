@@ -31,9 +31,20 @@ def main(url):
         page.goto(url + '#region=CHN&year=2025', wait_until='networkidle', timeout=60000)
         page.wait_for_function('document.querySelector("#workspace")?.dataset.ready === "true"', timeout=60000)
         page.locator('#inspector button[data-action="standards"]').first.click()
-        page.wait_for_timeout(500)
-        page.locator('[data-standard-compare] input[type=file]').set_input_files(source)
-        page.locator('[name=approval-number]').fill('GS(2024)1234号')
+        approval = page.locator('[name=approval-number]')
+        approval.focus()
+        page.keyboard.press('Shift+Tab')
+        file_input = page.get_by_label('选择标准地图图片', exact=True)
+        expect(file_input).to_be_focused()
+        # Verify the native control receives keyboard activation separately from file delivery.
+        file_input.evaluate('''input => input.addEventListener('click', event => {
+          window.keyboardPickedFile = event.isTrusted && navigator.userActivation.isActive;
+          event.preventDefault();
+        }, { once: true })''')
+        page.keyboard.press('Enter')
+        assert page.evaluate('window.keyboardPickedFile === true')
+        file_input.set_input_files(source)
+        approval.fill('GS(2024)1234号')
         figure = page.locator('[data-standard-compare] figure')
         expect(figure).to_be_visible(timeout=10000)
         image = figure.locator('img')

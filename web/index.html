@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f4eb">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#10242b">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f4eb">
   <meta name="description" data-i18n-attrs="content" content="从全球到一格，探索真实地球的人口、地形、城市和基础设施，比较历史指标与未来情景。">
   <title>寰宇图志 · Orbis Atlas</title>
   <link rel="canonical" href="https://earth.xuyu.net/">
@@ -41,14 +43,15 @@
   <link rel="preload" href="data/relief.webp" as="image" type="image/webp" media="(min-width: 761px)">
   <link rel="preload" href="data/relief-compact.webp" as="image" type="image/webp" media="(max-width: 760px)">
   <script>
-    // One automatic reload if the first boot never becomes ready (for example a
-    // reset module request on a flaky network). The marker prevents reload loops.
+    // Once controls are bound, preserve the user's work while data finishes loading.
+    // A stalled boot before that point gets one recovery attempt.
     (() => {
       const key = 'orbis.boot-retry';
       setTimeout(() => {
-        const ready = document.querySelector('#workspace')?.dataset.ready === 'true';
-        if (ready) { sessionStorage.removeItem(key); return; }
-        if (!sessionStorage.getItem(key)) {
+        const workspace = document.querySelector('#workspace')?.dataset;
+        if (workspace?.boot === 'interactive' || workspace?.ready === 'true') {
+          sessionStorage.removeItem(key);
+        } else if (!sessionStorage.getItem(key)) {
           sessionStorage.setItem(key, '1');
           location.reload();
         }
@@ -83,6 +86,7 @@
       <div class="map-tools">
         <button class="map-button lens-button" id="lens-button" type="button" aria-expanded="false" aria-controls="lens-panel"><span class="layer-icon" aria-hidden="true">◈</span><span id="lens-label" data-i18n>地形</span><span class="chevron" aria-hidden="true">⌄</span></button>
         <div class="lens-panel" id="lens-panel" hidden></div>
+        <button id="view-selection" class="map-button" type="button" aria-controls="inspector" hidden></button>
       </div>
       <div class="map-actions" aria-label="地图操作" data-i18n-attrs="aria-label">
         <button class="map-button projection-button" id="projection" aria-label="切换为平面地图" data-i18n data-i18n-attrs="aria-label">展图</button>
@@ -103,12 +107,12 @@
         </div>
       </div>
     </section>
-    <aside class="inspector" id="inspector" aria-label="地图档案" aria-live="polite" data-i18n-attrs="aria-label"></aside>
+    <aside class="inspector" id="inspector" tabindex="-1" aria-label="地图档案" aria-live="polite" data-i18n-attrs="aria-label"></aside>
     <section class="timebar" aria-label="历史观测年份" data-i18n-attrs="aria-label">
       <button class="play-button" id="play-years" aria-label="播放历史年份" title="播放历史年份" data-i18n-attrs="aria-label title"><span aria-hidden="true">▶</span></button>
       <div class="time-copy"><label for="year" data-i18n>观测年份</label><div class="year-entry"><input id="year-jump" type="number" inputmode="numeric" min="1960" max="2025" step="1" placeholder="YYYY" aria-label="跳转年份" data-i18n-attrs="aria-label"><output id="year-label" for="year">2023</output></div></div>
       <div class="timeline" dir="ltr"><input type="range" id="year" min="1960" max="2025" value="2023" aria-label="观测年份" data-i18n-attrs="aria-label"><div class="timeline-marks" id="timeline-marks" aria-hidden="true"><span>1960</span><span>1980</span><span>2000</span><span>2025</span></div></div>
-      <span class="time-note" id="time-note"></span>
+      <div class="time-note" id="year-status"><span id="time-note" role="status"></span><button type="button" id="retry-year" hidden data-i18n>重试</button></div>
     </section>
   </main>
   <dialog id="overlay" class="overlay" aria-labelledby="overlay-title">
