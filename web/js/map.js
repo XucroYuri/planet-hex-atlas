@@ -300,6 +300,7 @@ export class AtlasMap {
 
   changed() {
     this.pick = null;
+    this.detailRequested = false;
     this.repaint();
     this.onChange(this.camera, this.level);
   }
