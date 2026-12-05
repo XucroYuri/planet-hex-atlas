@@ -91,17 +91,17 @@ export function downloadBlob(blob, filename, { parent, delay = 1000 } = {}) {
   }
 }
 
-export async function load(name, binary = false, attempts = 3) {
+export async function load(name, binary = false, attempts = 3, signal) {
   const url = new URL(name, DATA);
   for (let attempt = 1; ; attempt += 1) {
     let response;
     try {
-      response = await fetch(url);
+      response = await fetch(url, { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${name}`);
       return binary ? await response.arrayBuffer() : await response.json();
     } catch (error) {
       const permanentStatus = response && !response.ok && response.status < 500;
-      if (attempt >= attempts || error?.retryable === false || permanentStatus) throw error;
+      if (signal?.aborted || attempt >= attempts || error?.retryable === false || permanentStatus) throw error;
       await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
     }
   }

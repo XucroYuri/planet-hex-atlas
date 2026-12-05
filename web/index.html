@@ -41,13 +41,13 @@
   <link rel="preload" href="data/relief.webp" as="image" type="image/webp" media="(min-width: 761px)">
   <link rel="preload" href="data/relief-compact.webp" as="image" type="image/webp" media="(max-width: 760px)">
   <script>
-    // init() marks the workspace before fetching data. Only a module that never
-    // started needs a reload, and the session marker limits it to one attempt.
+    // Once controls are bound, preserve the user's work while data finishes loading.
+    // A stalled boot before that point gets one recovery attempt.
     (() => {
       const key = 'orbis.boot-retry';
       setTimeout(() => {
         const workspace = document.querySelector('#workspace')?.dataset;
-        if (workspace?.boot === 'started' || workspace?.ready === 'true') {
+        if (workspace?.boot === 'interactive' || workspace?.ready === 'true') {
           sessionStorage.removeItem(key);
         } else if (!sessionStorage.getItem(key)) {
           sessionStorage.setItem(key, '1');

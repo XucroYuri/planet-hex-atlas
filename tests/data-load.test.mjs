@@ -58,8 +58,8 @@ test('boot guard leaves running pages alone and retries each run of module failu
   const states = [
     { dataset: null, running: false },
     { dataset: {}, running: false },
-    { dataset: { boot: 'started' }, running: true },
-    { dataset: { boot: 'started', ready: 'true' }, running: true },
+    { dataset: { boot: 'interactive' }, running: true },
+    { dataset: { boot: 'interactive', ready: 'true' }, running: true },
     { dataset: { ready: 'true' }, running: true },
   ];
 

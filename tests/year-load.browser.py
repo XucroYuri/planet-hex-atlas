@@ -22,8 +22,9 @@ async def check(browser, url, width, recovery):
             await route.continue_()
             return
         reached.set()
-        await release.wait()
-        await route.fulfill(status=404, body='')
+        if recovery != 'timeout':
+            await release.wait()
+            await route.fulfill(status=404, body='')
 
     await page.route('**/annual/2010.json', read_year)
     await page.route('**/annual/2011.json', lambda route: route.fulfill(json={'year': 2011, 'regions': {'WLD': {}}}))
@@ -41,7 +42,7 @@ async def check(browser, url, width, recovery):
             await year.fill('2011')
         release.set()
         if recovery != 'superseded':
-            await expect(note).to_have_text('2010 · Load failed')
+            await expect(note).to_have_text('2010 · Load failed', timeout=18000)
             await expect(page.locator('#inspector .stat-value').first).to_have_text('Load failed')
             await expect(retry).to_be_visible()
             await expect(legend).to_contain_text('Load failed')
@@ -73,7 +74,7 @@ async def check(browser, url, width, recovery):
 async def main(url):
     async with async_playwright() as p:
         browser = await p.chromium.launch(channel='chrome', headless=True)
-        for width, recovery in [(1280, 'retry'), (375, 'panel'), (375, 'superseded')]:
+        for width, recovery in [(1280, 'retry'), (375, 'panel'), (375, 'superseded'), (375, 'timeout')]:
             await check(browser, url, width, recovery)
         await browser.close()
 

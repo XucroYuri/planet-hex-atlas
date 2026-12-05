@@ -768,7 +768,6 @@ function bind() {
 }
 
 async function init() {
-  $('workspace').dataset.boot = 'started';
   await loadLocalePack();
   localizePage(document);
   for (const mark of $('timeline-marks').children) mark.textContent = formatYear(Number(mark.textContent));
@@ -787,6 +786,7 @@ async function init() {
     renderLenses();
     const initialCities = state.cities;
     bind();
+    $('workspace').dataset.boot = 'interactive';
     const [official, missingNotes] = await Promise.all([load('china-official.json'), load('missing-notes.json')]);
     state.chinaOfficial = official;
     state.missingNotes = missingNotes;

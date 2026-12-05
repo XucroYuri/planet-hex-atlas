@@ -44,7 +44,7 @@ export function createObservationStore(readAsset, firstYear, lastYear) {
       }
       const entry = {};
       const fromHistory = new Promise(resolve => { entry.useHistory = resolve; });
-      const fetched = readAsset(`annual/${year}.json`).then((data) => {
+      const fetched = readAsset(`annual/${year}.json`, false, 3, AbortSignal.timeout(12_000)).then((data) => {
         if (history) return;
         if (data?.year !== year || !isRecord(data.regions) || !Object.values(data.regions).every(isRecord)) {
           throw Error('Invalid annual observations');

@@ -29,7 +29,7 @@ def slow_overview(context, url):
     expect(page.locator('#inspector h1')).to_be_visible(timeout=45000)
     assert held, 'the overview request must still be pending'
     workspace = page.locator('#workspace')
-    expect(workspace).to_have_attribute('data-boot', 'started')
+    expect(workspace).to_have_attribute('data-boot', 'interactive')
     origin = page.evaluate('performance.timeOrigin')
     page.locator('#launch-search').click()
     query = page.locator('#overlay-body input')
@@ -49,6 +49,20 @@ def slow_overview(context, url):
     expect(workspace).to_have_attribute('data-ready', 'true', timeout=45000)
     expect(query).to_have_value('Beijing')
     expect(query).to_be_focused()
+    page.close()
+
+
+def slow_locale(context, url):
+    page = context.new_page()
+    held = []
+    page.route('**/locales/de.json', lambda route: held.append(route))
+    page.goto(url + '?lang=de', wait_until='domcontentloaded')
+    origin = page.evaluate('performance.timeOrigin')
+    expect(page.locator('#workspace')).to_have_attribute('data-boot', 'interactive', timeout=18000)
+    expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=45000)
+    assert held and page.evaluate('performance.timeOrigin') == origin
+    page.locator('#launch-search').click()
+    expect(page.locator('#overlay-body input')).to_be_focused()
     page.close()
 
 
@@ -84,6 +98,7 @@ def main(url):
         browser = p.chromium.launch(channel='chrome', headless=True)
         context = browser.new_context(locale='zh-CN', viewport={'width': 1280, 'height': 900}, service_workers='block')
         slow_overview(context, url)
+        slow_locale(context, url)
         failed_module(context, url, persistent=False)
         failed_module(context, url, persistent=True)
         context.close()
