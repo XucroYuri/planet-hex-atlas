@@ -5,8 +5,53 @@ const FIRST_SHELL = '/.orbis-first-shell';
 
 self.addEventListener('install', () => { self.skipWaiting(); });
 
+const RELEASE = /^\/r\/([0-9a-f]{16})\//;
+
+// Content-addressed releases never change, but old ones accumulate storage. Keep exactly the
+// releases the server still publishes, plus any release a first-visit shell depends on.
+async function pruneReleases() {
+  // A first-visit save in flight may still publish the shell this cleanup has to protect.
+  await firstVisits;
+  const cache = await caches.open(CACHE).catch(() => null);
+  if (!cache?.keys) return;
+  let published;
+  try {
+    const response = await fetch('/release.json', { cache: 'no-store' });
+    // Only a direct same-origin document may decide which releases are deleted.
+    if (!response.ok || response.redirected) return;
+    if (response.type && !['basic', 'default'].includes(response.type)) return;
+    if (response.url && new URL(response.url).origin !== self.location.origin) return;
+    const { snapshot, previous } = await response.json();
+    if (typeof snapshot !== 'string' || !RELEASE.test(`/r/${snapshot}/`)) return;
+    // The first deploy of a project has no previous release; otherwise both entries must be plausible.
+    if (previous != null && (typeof previous !== 'string' || !RELEASE.test(`/r/${previous}/`))) return;
+    published = new Set(previous == null ? [snapshot] : [snapshot, previous]);
+  } catch { return; }
+  const first = await cache.match(FIRST_SHELL).catch(() => undefined);
+  try {
+    const base = first && (await first.text()).match(/<base href="\/r\/([0-9a-f]{16})\/">/)?.[1];
+    if (base) published.add(base);
+  } catch {}
+
+  const keys = await cache.keys().catch(() => []);
+  for (const request of keys) {
+    const release = RELEASE.exec(new URL(request.url).pathname);
+    if (release && !published.has(release[1])) await cache.delete(request).catch(() => {});
+  }
+}
+
+let lastPrune = 0;
+function pruneOccasionally() {
+  if (Date.now() - lastPrune < 3600_000) return;
+  lastPrune = Date.now();
+  return pruneReleases().catch(() => {});
+}
+
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async () => {
+    await self.clients.claim();
+    await pruneReleases();
+  })());
 });
 
 function isRootShell(response) {
@@ -89,5 +134,9 @@ self.addEventListener('fetch', (event) => {
   const releaseManifest = url.pathname === '/release.json';
   if (request.mode === 'navigate' || releaseManifest) {
     event.respondWith(fetchCached(request, { useShell: !releaseManifest, rootNavigation: url.pathname === '/' }));
+    // A new release can arrive without a new worker; trim old ones after the page is served.
+    if (request.mode === 'navigate' && url.pathname === '/' && typeof event.waitUntil === 'function') {
+      event.waitUntil(pruneOccasionally());
+    }
   }
 });
