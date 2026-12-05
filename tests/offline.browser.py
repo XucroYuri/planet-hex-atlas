@@ -29,6 +29,10 @@ def main(url):
         ready(page)
         release = page.evaluate('async () => (await fetch("/release.json")).json()')
         assert release['snapshot']
+        # Retain Cache Storage, but make a successful reopen independent of Chrome's HTTP cache.
+        cdp = context.new_cdp_session(page)
+        cdp.send('Network.clearBrowserCache')
+        cdp.detach()
         context.set_offline(True)
         page.reload(wait_until='domcontentloaded')
         ready(page)

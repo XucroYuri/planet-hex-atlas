@@ -85,6 +85,8 @@ test('all online root shortcuts refresh a single offline shell without aliasing 
   const doc = name => new Response(name, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   for (const first of roots) for (const second of roots) {
     const worker = serviceWorker();
+    worker.entries.set('/?legacy', data('not a document'));
+    await assert.rejects(worker.get('/?mode=sources', 'navigate'), /offline/);
     worker.entries.set('/?legacy', doc('old cached query'));
     assert.equal(await (await worker.get('/?legacy', 'navigate')).text(), 'old cached query');
     assert.equal(await (await worker.get('/?mode=sources', 'navigate')).text(), 'old cached query');
