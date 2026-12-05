@@ -23,7 +23,12 @@ def main(url):
         assert data['name'] and data['short_name']
         assert data['start_url'] == '/'
         assert data['display'] == 'standalone'
-        assert data['background_color'] == '#f5f4eb'
+        assert data['background_color'] == data['theme_color'] == '#f5f4eb'
+        for scheme, color in [('dark', '#10242b'), ('light', '#f5f4eb')]:
+            page.emulate_media(color_scheme=scheme)
+            active = page.locator('meta[name="theme-color"]').evaluate_all(
+                'tags => tags.filter(tag => matchMedia(tag.media).matches).map(tag => tag.content)')
+            assert active == [color], (scheme, active)
         assert len(data['icons']) >= 3
         assert data.get('id') == '/'
         shortcuts = data.get('shortcuts') or []

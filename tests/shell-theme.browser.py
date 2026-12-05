@@ -47,6 +47,8 @@ def audit(browser, url, width, locale, artifacts):
     expect(page.locator('.search-results button').first).to_be_visible()
     state = field.evaluate('el=>[el.value,el.selectionStart,el.selectionEnd]')
     light = appearance(field)
+    if artifacts:
+        page.screenshot(path=artifacts/f'search-{locale}-{width}-light.png')
     theme(page,'dark')
     dark = appearance(field)
     assert light['bg'] != dark['bg'] and min(light['text'],dark['text']) >= 4.5, (light,dark)
