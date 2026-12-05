@@ -28,9 +28,11 @@ function serviceWorker(storageError) {
       if (storageError === 'put') throw new Error('quota exceeded');
       entries.set(key(request), response);
     },
+    keys: async () => [...entries.keys()].map(path => ({ url: new URL(path, origin).href })),
+    delete: async request => entries.delete(key(request)),
   };
   runInNewContext(script, {
-    self: { location: { origin }, addEventListener: (event, fn) => events.set(event, fn) },
+    self: { location: { origin }, clients: { claim: async () => {} }, addEventListener: (event, fn) => events.set(event, fn) },
     caches: { open: async () => {
       if (storageError === 'open') throw new Error('unavailable');
       return cache;
@@ -49,15 +51,24 @@ function serviceWorker(storageError) {
     },
     URL,
   });
-  return { entries, network, calls, httpCache, localReads,
+  const tasks = [];
+  return { entries, network, calls, httpCache, localReads, tasks,
     seed(base, assets, path = '/?lang=en') {
       let task;
       events.get('message')({ data: { type: 'first-visit', base, assets: assets.map(name => new URL(name, origin).href) },
         source: { type: 'window', url: new URL(path, origin).href }, waitUntil: promise => { task = promise; } });
       return task;
+    }, activate() {
+      let task;
+      events.get('activate')({ waitUntil: promise => { task = promise; } });
+      return task;
     }, get(path, mode = 'cors', method = 'GET') {
     let result;
-    events.get('fetch')({ request: { method, mode, url: new URL(path, origin).href }, respondWith: value => { result = value; } });
+    events.get('fetch')({
+      request: { method, mode, url: new URL(path, origin).href },
+      respondWith: value => { result = value; },
+      waitUntil: task => tasks.push(task),
+    });
     return result;
   } };
 }
@@ -193,7 +204,79 @@ test('cache storage failures never discard a successful network read', async () 
       const response = path === '/' ? shell() : data(path);
       worker.network.set(path, response.clone());
       assert.equal(await (await worker.get(path, path === '/' ? 'navigate' : 'cors')).text(), await response.text());
-      assert.deepEqual(worker.calls, [path]);
+      // A root navigation also refreshes the release manifest for cache pruning.
+      assert.deepEqual(worker.calls.filter(call => path !== '/' || call !== '/release.json'), [path]);
     }
   }
+});
+
+const FIRST_SHELL = '/.orbis-first-shell';
+const digest = n => n.toString(16).padStart(16, '0');
+const releaseFile = (id, name = 'data.json') => `/r/${digest(id)}/${name}`;
+const releaseShell = id => new Response(`<!doctype html><base href="/r/${digest(id)}/">`,
+  { headers: { 'Content-Type': 'text/html' } });
+const published = (snapshot, previous) => Response.json({ snapshot: digest(snapshot), previous: digest(previous) });
+
+test('activation keeps only the releases the server still publishes and the first-visit shell', async () => {
+  for (let mask = 0; mask < 32; mask++) {
+    const worker = serviceWorker();
+    const digests = [1, 2, 3, 10, 11];
+    for (const [bit, id] of digests.entries()) {
+      if (mask & (1 << bit)) worker.entries.set(releaseFile(id), data(String(id)));
+    }
+    if (mask & 4) worker.entries.set(FIRST_SHELL, releaseShell(3));
+    worker.entries.set('/', shell());
+    worker.entries.set('/r/not-a-release/data.json', data('odd'));
+    worker.network.set('/release.json', published(1, 2));
+    await worker.activate();
+    const kept = [...worker.entries.keys()];
+    for (const id of digests) {
+      const expected = [1, 2, 3].includes(id);
+      assert.equal(kept.some(path => path.startsWith(`/r/${digest(id)}/`)), expected && Boolean(mask & (1 << digests.indexOf(id))),
+        `mask=${mask} release ${id}: ${kept.join(' ')}`);
+    }
+    assert.ok(kept.includes('/') && kept.includes('/r/not-a-release/data.json'), `mask=${mask} removed a non-release entry`);
+  }
+});
+
+test('a failed or implausible release manifest never deletes cached releases', async () => {
+  const manifests = [
+    undefined,
+    new Response('', { status: 404 }),
+    new Response('not json', { status: 200 }),
+    Response.json({ snapshot: 'short', previous: digest(2) }),
+    Response.json({ snapshot: digest(1) }),
+  ];
+  for (const manifest of manifests) {
+    const worker = serviceWorker();
+    for (const id of [1, 2, 9]) worker.entries.set(releaseFile(id), data(String(id)));
+    if (manifest) worker.network.set('/release.json', manifest);
+    await worker.activate();
+    assert.deepEqual([...worker.entries.keys()].sort(), [1, 2, 9].map(id => releaseFile(id)).sort());
+  }
+});
+
+test('a root navigation prunes old releases once, so a deploy without a new worker still frees space', async () => {
+  const worker = serviceWorker();
+  for (const id of [1, 2, 7, 8]) worker.entries.set(releaseFile(id), data(String(id)));
+  worker.network.set('/release.json', published(1, 2));
+  worker.network.set('/', shell());
+  await worker.get('/', 'navigate');
+  await Promise.all(worker.tasks);
+  assert.deepEqual([...worker.entries.keys()].filter(path => path.startsWith('/r/')).sort(), [1, 2].map(id => releaseFile(id)).sort(), 'first navigation should prune');
+  worker.entries.set(releaseFile(9), data('9'));
+  await worker.get('/', 'navigate');
+  await Promise.all(worker.tasks);
+  assert.ok(worker.entries.has(releaseFile(9)), 'the hourly throttle should avoid repeating the cleanup');
+});
+
+test('the release a saved first-visit shell points to is never pruned', async () => {
+  const worker = serviceWorker();
+  for (const id of [1, 2, 10]) worker.entries.set(releaseFile(id), data(String(id)));
+  worker.entries.set(FIRST_SHELL, releaseShell(10));
+  worker.network.set('/release.json', published(1, 2));
+  await worker.activate();
+  assert.deepEqual([...worker.entries.keys()].filter(path => path.startsWith('/r/')).sort(),
+    [1, 2, 10].map(id => releaseFile(id)).sort());
+  assert.ok(worker.entries.has(FIRST_SHELL));
 });

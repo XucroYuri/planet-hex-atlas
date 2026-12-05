@@ -5,8 +5,45 @@ const FIRST_SHELL = '/.orbis-first-shell';
 
 self.addEventListener('install', () => { self.skipWaiting(); });
 
+const RELEASE = /^\/r\/([0-9a-f]{16})\//;
+
+// Content-addressed releases never change, but old ones accumulate storage. Keep exactly the
+// releases the server still publishes, plus any release a first-visit shell depends on.
+async function pruneReleases() {
+  const cache = await caches.open(CACHE).catch(() => null);
+  if (!cache?.keys) return;
+  let published;
+  try {
+    const response = await fetch('/release.json', { cache: 'no-store' });
+    if (!response.ok) return;
+    const { snapshot, previous } = await response.json();
+    if (!RELEASE.test(`/r/${snapshot}/`) || !RELEASE.test(`/r/${previous}/`)) return;
+    published = new Set([snapshot, previous]);
+  } catch { return; }
+  const first = await cache.match(FIRST_SHELL).catch(() => undefined);
+  if (first) {
+    const base = (await first.text()).match(/<base href="\/r\/([0-9a-f]{16})\/">/)?.[1];
+    if (base) published.add(base);
+  }
+  const keys = await cache.keys().catch(() => []);
+  for (const request of keys) {
+    const release = RELEASE.exec(new URL(request.url).pathname);
+    if (release && !published.has(release[1])) await cache.delete(request).catch(() => {});
+  }
+}
+
+let lastPrune = 0;
+function pruneOccasionally() {
+  if (Date.now() - lastPrune < 3600_000) return;
+  lastPrune = Date.now();
+  return pruneReleases().catch(() => {});
+}
+
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async () => {
+    await self.clients.claim();
+    await pruneReleases();
+  })());
 });
 
 function isRootShell(response) {
@@ -89,5 +126,9 @@ self.addEventListener('fetch', (event) => {
   const releaseManifest = url.pathname === '/release.json';
   if (request.mode === 'navigate' || releaseManifest) {
     event.respondWith(fetchCached(request, { useShell: !releaseManifest, rootNavigation: url.pathname === '/' }));
+    // A new release can arrive without a new worker; trim old ones after the page is served.
+    if (request.mode === 'navigate' && url.pathname === '/' && typeof event.waitUntil === 'function') {
+      event.waitUntil(pruneOccasionally());
+    }
   }
 });
