@@ -358,7 +358,7 @@ export function renderSources(host, atlas) {
     </section>`;
   const build = host.querySelector('[data-build]');
   const changelog = host.querySelector('[data-changelog]');
-  fetch('data/changelog.json', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((log) => {
+  fetch('data/changelog.json').then((response) => response.ok ? response.json() : null).then((log) => {
     if (!changelog?.isConnected) return;
     if (!Array.isArray(log?.entries) || !log.entries.length) { changelog.hidden = true; return; }
     const zhInterface = /^zh/i.test(document.documentElement.lang || '');

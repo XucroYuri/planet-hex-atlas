@@ -400,7 +400,7 @@ function insertStandards(host, official) {
     <p class="atlas-memo">${htmlText('在取得审图号和权威几何之前，本站不会声称符合中国标准地图；相关检查可重复运行于 pipeline/china_source_audit.py。')}</p>
     <div class="panel-buttons"><button class="panel-action" data-action="feedback">${htmlText('提交数据来源或纠错建议')}</button><a class="panel-action" href="${REPOSITORY}/blob/main/docs/china-standards.md" target="_blank" rel="noopener">${htmlText('查看标准核查记录')} ↗</a><a class="panel-action" href="${REPOSITORY}/tree/main/docs/china-map-submission" target="_blank" rel="noopener">${htmlText('送审路径与材料清单')} ↗</a></div>`;
   const status = host.querySelector('[data-standard-status]');
-  fetch('data/standard-map-status.json', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((info) => {
+  fetch('data/standard-map-status.json').then((response) => response.ok ? response.json() : null).then((info) => {
     if (!status?.isConnected || !info) return;
     const zh = /^zh/i.test(document.documentElement.lang || '');
     const label = (entry) => (zh ? entry.zh : entry.en);
@@ -881,11 +881,35 @@ async function init() {
   }
 }
 
-void init();
+const initialized = init();
 
-// Registration must be absolute: the document lives under /r/<snapshot>/.
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
+// The first navigation and its early resources precede service-worker control.
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  const firstVisit = !navigator.serviceWorker.controller && location.pathname === '/';
+  window.addEventListener('load', async () => {
+    try {
+      await navigator.serviceWorker.register('/sw.js');
+      const base = new URL(document.baseURI);
+      if (!firstVisit || base.origin !== location.origin || !/^\/r\/[0-9a-f]{16}\/$/.test(base.pathname)) return;
+      const registration = await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+      const controlledAt = performance.now();
+      await initialized;
+      if ($('workspace').dataset.ready !== 'true') return;
+      const used = entry => entry.name.startsWith(base.href) && !(entry.responseStatus >= 400);
+      const assets = new Set(performance.getEntriesByType('resource').filter(used).map(entry => entry.name));
+      registration.active?.postMessage({ type: 'first-visit', base: base.pathname, assets: [...assets] });
+      // A request started before control can finish after this snapshot. Replay only its local copy
+      // through the now-controlling worker. Subsequent ordinary requests already pass through it.
+      const late = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          if (entry.startTime > controlledAt || !used(entry) || assets.has(entry.name)) continue;
+          assets.add(entry.name);
+          void fetch(entry.name, { mode: 'same-origin', cache: 'only-if-cached' }).catch(() => {});
+        }
+      });
+      late.observe({ type: 'resource', buffered: true });
+      window.addEventListener('pagehide', () => late.disconnect(), { once: true });
+    } catch { /* Offline storage is optional. */ }
+  }, { once: true });
 }
