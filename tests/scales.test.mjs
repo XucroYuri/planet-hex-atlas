@@ -77,6 +77,37 @@ test('class counts, missing values and legend ranges are internally consistent',
   assert.equal(scale.colorOf(null), scale.missingColor);
 });
 
+test('every input belongs to the counted class or to the missing total, including zero-inflated samples', () => {
+  const lens = { id: 'gridPop', scale: 'total' };
+  for (const positive of [0, 1, 20, 21, 41]) for (const zero of [0, 8, 9, 30]) {
+    for (const negative of [0, 3]) for (const missing of [0, 4]) {
+      const values = [
+        ...flat(positive, i => (i + 1) ** 2), ...Array(zero).fill(0), ...flat(negative, i => -1 - i),
+        ...[null, undefined, NaN, Infinity].slice(0, missing),
+      ];
+      for (const zeroClass of [false, true]) {
+        const scale = buildScale(values, lens, { zeroClass });
+        const counts = Array(scale.entries.length).fill(0);
+        for (const value of values) {
+          const category = scale.classify(value);
+          if (Number.isFinite(value)) {
+            assert.ok(category >= 0 && category < counts.length);
+            assert.equal(scale.colorOf(value), scale.entries[category].color);
+            counts[category]++;
+          } else {
+            assert.equal(category, -1);
+            assert.equal(scale.colorOf(value), scale.missingColor);
+          }
+        }
+        assert.deepEqual(scale.counts, counts);
+        assert.deepEqual(scale.entries.map(entry => entry.count), counts);
+        assert.equal(scale.total, values.length - missing);
+        assert.equal(scale.missing, missing);
+      }
+    }
+  }
+});
+
 test('every palette family is perceptually distinct and lightness-monotone', () => {
   const mids = {};
   for (const [id, palette] of Object.entries(PALETTES)) {
@@ -107,6 +138,27 @@ test('metric semantics select different palette families', () => {
     ['co2', 'ember'], ['renew', 'terra'], ['industry', 'indigo'], ['pop', 'plum'],
   ];
   for (const [id, expected] of pairs) assert.equal(paletteIdFor({ id, scale: 'linear', code: 'X' }), expected, id);
+});
+
+test('calibration samples agree with a stable numeric sort across limits, ties and signed zero', () => {
+  const lens = { id: 'density', scale: 'total' };
+  const generate = i => i % 17 ? Math.round((1 + Math.sin(i)) * 90) / 3 : i % 34 ? 0 : null;
+  for (const size of [43, 497, 902, 3151]) for (const signedZero of [false, true]) {
+    const values = flat(size, generate);
+    if (signedZero) values.splice(Math.floor(size / 2), 0, -0);
+    const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+    for (const limit of [17, 44, 600, sorted.length - 1, sorted.length]) {
+      const step = sorted.length / limit;
+      const sampled = sorted.length <= limit ? sorted : [...flat(limit, i => sorted[Math.floor(i * step)]), sorted.at(-1)];
+      const expected = buildScale(sampled, lens, { sampleLimit: sampled.length, preferQuantile: true });
+      const actual = buildScale(values, lens, { sampleLimit: limit, preferQuantile: true });
+      assert.equal(actual.method, expected.method);
+      assert.deepEqual(actual.domain, expected.domain);
+      assert.deepEqual(actual.breaks, expected.breaks);
+      assert.deepEqual(actual.colors, expected.colors);
+      assert.deepEqual(values.map(actual.classify), values.map(expected.classify));
+    }
+  }
 });
 
 test('classification of 100k values stays fast after one calibration', () => {

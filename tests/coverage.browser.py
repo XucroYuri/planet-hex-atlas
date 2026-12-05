@@ -6,21 +6,117 @@
 import argparse
 import csv
 import io
+import math
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def read_data(page, path):
+    endpoint = page.evaluate('path => new URL(path, document.baseURI).href', path)
+    response = page.request.get(endpoint)
+    assert response.ok, (endpoint, response.status)
+    return response.json()
+
+
+def check_dataset_summaries(page, lang, summary, values):
+    templates = {
+        'zh-CN': ('太空发射：{years} 年、{parties} 个登记方、{objects} 个入轨物体（{year} 年 {count} 个）',
+                  '市场快照：{symbols} 只证券、{sessions} 个交易日、{rows} 条逐日记录（{first}–{last}）'),
+        'en': ('Space launches: {years} years, {parties} registering parties, {objects} objects launched ({count} in {year})',
+               'Market snapshot: {symbols} securities, {sessions} trading days, {rows} daily rows ({first}–{last})'),
+        'ar': ('إطلاقات الفضاء: {years} سنة، {parties} جهة تسجيل، {objects} جسمًا مطلقًا ({count} في {year})',
+               'لقطة السوق: {symbols} ورقة مالية، {sessions} جلسة تداول، {rows} صفًا يوميًا ({first}–{last})'),
+    }
+    localized = page.evaluate('''([lang, values]) => Object.fromEntries(Object.entries(values).map(([key, value]) => {
+        const options = {useGrouping: key !== 'year'};
+        if (lang === 'ar') options.numberingSystem = 'arab';
+        return [key, typeof value === 'number' ? new Intl.NumberFormat(lang, options).format(value) : value];
+    }))''', [lang, values])
+    for export, template in zip(('launches', 'market'), templates[lang], strict=True):
+        row = summary.locator('.coverage-other li').filter(has=page.locator(f'[data-export-{export}]'))
+        expect(row).to_contain_text(template.format(**localized))
+    assert '{' not in summary.inner_text() and '}' not in summary.inner_text(), lang
+
+
+def check_annual_tables(page, url):
+    atlas = read_data(page, 'data/atlas.json')
+    launches = read_data(page, 'data/space/launches.json')
+    market = read_data(page, 'data/markets/index.json')
+    counts = dict(years=len(launches['years']), parties=len(launches['countries']), objects=launches['totals']['objects'],
+                  **launches['totals']['latest'], symbols=len(market['symbols']), sessions=market['sessions'],
+                  rows=market['rows'], first=market['first'], last=market['last'])
+    years = atlas['years']
+    samples = [years[0], years[len(years) // 2], years[-1]]
+    for lang, sample_years in [('zh-CN', samples), ('en', samples), ('ar', [years[-1]])]:
+        for year in sample_years:
+            page.goto(f'{url}?lang={lang}#year={year}&mode=coverage', wait_until='domcontentloaded')
+            year_data = read_data(page, f'data/annual/{year}.json')['regions']
+            summary = page.get_by_role('tabpanel').locator('[data-coverage-summary]')
+            expect(summary.locator('h4').first).to_contain_text(str(year), timeout=30000)
+            if year == sample_years[0]:
+                check_dataset_summaries(page, lang, summary, counts)
+            table = summary.locator('.table-scroll').first
+            expect(table).to_be_visible(timeout=30000)
+            expect(table).to_have_attribute('role', 'region')
+            expect(table).to_have_attribute('tabindex', '0')
+            caption = table.locator('table > caption')
+            expect(caption).to_be_visible()
+            assert table.get_attribute('aria-label') == caption.inner_text(), (lang, year)
+            expect(table.locator('thead th[scope="col"]')).to_have_count(6)
+            rows = table.locator('tbody tr')
+            expect(rows).to_have_count(len(atlas['metrics']))
+            actual = rows.evaluate_all('rows => rows.map(row => [row.querySelector("th[scope=row]")?.textContent, row.cells[2].textContent, row.cells[3].textContent, row.querySelector("a")?.textContent])')
+            for row, metric in zip(actual, atlas['metrics'], strict=True):
+                values = (region.get(metric['id']) for region in year_data.values())
+                count = sum(type(value) in (int, float) and math.isfinite(value) for value in values)
+                assert row[0] and row[1] == f'{count} / {len(year_data)}', (lang, year, metric['id'], row)
+                percent = math.floor(100 * (count / len(year_data)) + 0.5)
+                assert row[2] == f'{percent}%' and (row[3] or '').startswith(metric['code']), (lang, year, metric['id'], row)
+
+
+def check_retry(page, url):
+    page.goto(f'{url}?lang=en', wait_until='domcontentloaded')
+    trigger = page.locator('[data-view="history"]')
+    expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=60000)
+    page.route('**/history/sources.json', lambda route: route.fulfill(status=404), times=1)
+    page.route('**/data/markets/index.json', lambda route: route.fulfill(status=404), times=2)
+    trigger.click()
+    page.get_by_role('tab', name='Data wishlist').click()
+    wishlist = page.get_by_role('tabpanel')
+    category = wishlist.locator('select[name="wish-category"]')
+    category.select_option('space')
+    summary = wishlist.locator('[data-coverage-summary]')
+    annual = wishlist.locator('[data-export-annual]')
+    retry = summary.get_by_role('button', name='Retry')
+    expect(summary).to_contain_text('Coverage overview is temporarily unavailable')
+    expect(annual).to_be_disabled()
+    retry.click()
+    expect(summary.get_by_role('heading', name='Coverage overview')).to_be_visible()
+    expect(annual).to_be_enabled()
+    expect(summary.locator('[data-export-launches]')).to_be_visible()
+    expect(summary.locator('[data-export-market]')).to_have_count(0)
+    retry.click()
+    expect(summary.locator('[data-export-market]')).to_be_visible()
+    expect(retry).to_have_count(0)
+    expect(category).to_have_value('space')
+    expect(summary).to_be_focused()
+    with page.expect_download() as downloaded:
+        annual.click()
+    assert downloaded.value.suggested_filename.startswith('orbis-annual-')
 
 
 def main(url):
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='chrome', headless=True)
-        page = browser.new_page(locale='zh-CN', viewport={'width': 1400, 'height': 1000}, accept_downloads=True)
+        page = browser.new_page(locale='zh-CN', viewport={'width': 1400, 'height': 1000},
+                                accept_downloads=True, service_workers='block')
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(url, wait_until='networkidle', timeout=60000)
         page.wait_for_function('document.querySelector("#workspace")?.dataset.ready === "true"', timeout=60000)
         page.locator('[data-view="history"]').click()
-        page.get_by_text('数据愿望清单', exact=True).first.click()
-        summary = page.locator('[data-coverage-summary]')
+        page.get_by_role('tab', name='数据愿望清单', exact=True).click()
+        summary = page.get_by_role('tabpanel').locator('[data-coverage-summary]')
         expect(summary).to_contain_text('覆盖概览', timeout=30000)
         expect(summary).to_contain_text('217', timeout=30000)
         expect(summary).to_contain_text('预期寿命')
@@ -76,9 +172,12 @@ def main(url):
         summary.locator('button[data-action="feedback"]').click()
         expect(page.locator('#overlay-title')).to_contain_text('反馈', timeout=20000)
         page.keyboard.press('Escape')
+        check_annual_tables(page, url)
+        check_retry(page, url)
         assert not errors, errors[:3]
         browser.close()
-        print(f'Coverage overview rendered {annual_count} annual rows and {history_count} history rows.')
+        print(f'Coverage overview rendered {annual_count} annual and {history_count} history rows. '
+              'Annual counts, Chinese/English/Arabic summaries and retries passed.')
 
 
 if __name__ == '__main__':

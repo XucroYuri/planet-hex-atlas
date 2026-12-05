@@ -8,26 +8,23 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-async function cacheFirst(request) {
-  const cache = await caches.open(CACHE);
-  const hit = await cache.match(request);
-  if (hit) return hit;
-  const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
-  return response;
-}
-
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
+async function fetchCached(request, { immutable = false, useShell = false }) {
+  // Cache Storage may be unavailable or full even when the network works.
+  const cache = await caches.open(CACHE).catch(() => null);
+  const match = url => cache?.match(url).catch(() => undefined);
+  if (immutable) {
+    const hit = await match(request);
+    if (hit) return hit;
+  }
   try {
     const response = await fetch(request);
-    if (response.ok) await cache.put(request, response.clone());
+    if (response.ok) await cache?.put(request, response.clone()).catch(() => {});
     return response;
   } catch (error) {
-    const hit = await cache.match(request);
-    if (hit) return hit;
-    const shell = await cache.match('/');
-    if (shell) return shell;
+    if (!immutable) {
+      const fallback = await match(request) ?? (useShell ? await match('/') : undefined);
+      if (fallback) return fallback;
+    }
     throw error;
   }
 }
@@ -39,10 +36,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   // Release assets are content-addressed and immutable.
   if (url.pathname.startsWith('/r/')) {
-    event.respondWith(cacheFirst(request));
+    event.respondWith(fetchCached(request, { immutable: true }));
     return;
   }
-  if (request.mode === 'navigate' || url.pathname === '/release.json') {
-    event.respondWith(networkFirst(request));
+  const releaseManifest = url.pathname === '/release.json';
+  if (request.mode === 'navigate' || releaseManifest) {
+    event.respondWith(fetchCached(request, { useShell: !releaseManifest }));
   }
 });

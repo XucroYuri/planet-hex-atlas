@@ -1,5 +1,5 @@
-import { LANDING_CITIES, SITES, coordinates, distanceKm, esc, format } from './data.js';
-import { formatCount, formatYear, htmlText, msg, registerMessages, t } from './i18n.js';
+import { LANDING_CITIES, SITES, coordinates, distanceKm, downloadBlob, esc, format } from './data.js';
+import { formatCount, formatYear, getLocale, htmlText, msg, registerMessages, t } from './i18n.js';
 import { cityName, continentName, countryName, regionName, siteName } from './i18n-places.js';
 import profiles from '../i18n/profiles.js';
 
@@ -39,8 +39,9 @@ function quickCity(city) {
 export function renderInspector(host, ctx) {
   const { atlas, selection, year, value, cities, sites, lens } = ctx;
   const findCountry = (id) => ctx.byId.get(id);
-  const people = (id) => compactNumber(value(id, 'pop', year), '人');
-  const economy = (id) => compactNumber(value(id, 'gdp', year), '美元');
+  const observation = (id, metric, unit, concise = true) => ctx.annualStatus || format(value(id, metric, year), unit, concise);
+  const people = id => observation(id, 'pop', '人');
+  const economy = id => observation(id, 'gdp', '美元');
   let content;
   if (!selection) {
     const counts = atlas.counts;
@@ -51,43 +52,27 @@ export function renderInspector(host, ctx) {
     content += `<section class="inspector-section"><h3>${htmlText('比较地区与时间')}</h3>
       <div class="panel-buttons">${button(msg('打开数据台'), 'explorer', '', true)}${button(msg('九组数据顾问'), 'advisors')}${button(msg('地方议事'), 'council')}</div><div class="panel-buttons">${button(msg('标准与声明'), 'standards')}${button(msg('反馈与数据建议'), 'feedback')}</div></section>
       <p class="atlas-memo">${htmlText('点击城市或格网查看档案。观测年份会更新国家与地区指标，独立数据集的年份见各档案。')}</p>`;
-    content += yields('WLD', year, value);
+    if (!ctx.annualStatus) content += yields('WLD', year, value);
   } else if (selection.type === 'country') {
     const c = selection.country;
     const features = cities.filter((city) => city[3] === c.id).slice(0, 6);
     const name = countryName(c);
     content = header('地区档案', name, [...new Set([c.name !== name ? c.name : '', continentName(c.continent)])].filter(Boolean).join(' · '), c.id);
-    const official = ctx.chinaOfficial?.series?.[String(year)];
     if (c.id === 'CHN') {
-      if (official) {
-        const benchmark = ctx.chinaOfficial.populationBenchmarks?.years?.[String(year)];
-        const population = Number.isFinite(official.population) ? official.population : benchmark?.total;
-        const urban = Number.isFinite(official.urban) ? official.urban : benchmark?.urban;
-        const rural = Number.isFinite(official.rural) ? official.rural : benchmark?.rural;
-        const industries = [['第一产业', official.primary], ['第二产业', official.secondary], ['第三产业', official.tertiary]];
-        content += `<section class="inspector-section"><h3>${htmlText('中国官方经济基准')}</h3><p>${htmlText('{year} 年国内生产总值（{revision}）：{value} 亿元人民币', {
-          year: formatYear(year), revision: msg(official.revision), value: format(official.gdp),
-        })}</p><div class="detail-list">${industries.filter(([, v]) => Number.isFinite(v)).map(([label, v]) => row(label, `${format(v)} 亿元`)).join('')}${Number.isFinite(population) ? row('年末全国人口', `${format(population)} 万人`) : ''}${Number.isFinite(urban) ? row('城镇常住人口', `${format(urban)} 万人`) : ''}${Number.isFinite(rural) ? row('乡村常住人口', `${format(rural)} 万人`) : ''}</div>
-          <details class="atlas-extra"><summary>${htmlText('2025 年公报其他指标')}</summary><div class="detail-list">${Number.isFinite(official.birthRate) ? row('出生率', `${official.birthRate}‰`) : ''}${Number.isFinite(official.deathRate) ? row('死亡率', `${official.deathRate}‰`) : ''}${Number.isFinite(official.naturalGrowthRate) ? row('自然增长率', `${official.naturalGrowthRate}‰`) : ''}${Number.isFinite(official.surveyedUnemployment) ? row('城镇调查失业率', `${official.surveyedUnemployment}%`) : ''}${Number.isFinite(official.energyConsumption) ? row('能源消费总量', `${official.energyConsumption} 亿吨标准煤`) : ''}${Number.isFinite(official.coalShare) ? row('煤炭消费占比', `${official.coalShare}%`) : ''}${Number.isFinite(official.cleanEnergyShare) ? row('清洁能源消费占比', `${official.cleanEnergyShare}%`) : ''}${Number.isFinite(official.perCapitaGdp) ? row('人均国内生产总值', `${format(official.perCapitaGdp)} 元`) : ''}${Number.isFinite(official.gni) ? row('国民总收入', `${format(official.gni)} 亿元`) : ''}${Number.isFinite(official.laborProductivity) ? row('全员劳动生产率', `${format(official.laborProductivity)} 元/人`) : ''}${Number.isFinite(official.grainOutput) ? row('粮食产量', `${format(official.grainOutput)} 万吨`) : ''}${Number.isFinite(official.merchandiseTrade) ? row('货物进出口总额', `${format(official.merchandiseTrade)} 亿元`) : ''}${Number.isFinite(official.retailSales) ? row('社会消费品零售总额', `${format(official.retailSales)} 亿元`) : ''}${Number.isFinite(official.rdExpenditure) ? row('研发经费支出', `${format(official.rdExpenditure)} 亿元${Number.isFinite(official.rdIntensity) ? `（占 GDP ${official.rdIntensity}%）` : ''}`) : ''}${Number.isFinite(official.disposableIncome) ? row('居民人均可支配收入', `${format(official.disposableIncome)} 元`) : ''}${Number.isFinite(official.urbanDisposableIncome) ? row('城镇居民人均可支配收入', `${format(official.urbanDisposableIncome)} 元`) : ''}${Number.isFinite(official.ruralDisposableIncome) ? row('农村居民人均可支配收入', `${format(official.ruralDisposableIncome)} 元`) : ''}${Number.isFinite(official.urbanizationRate) ? row('常住人口城镇化率', `${official.urbanizationRate}%`) : ''}${Number.isFinite(official.eastGdp) ? row('东部地区生产总值', `${format(official.eastGdp)} 亿元（+${official.eastGrowth}%）`) : ''}${Number.isFinite(official.centralGdp) ? row('中部地区生产总值', `${format(official.centralGdp)} 亿元（+${official.centralGrowth}%）`) : ''}${Number.isFinite(official.westGdp) ? row('西部地区生产总值', `${format(official.westGdp)} 亿元（+${official.westGrowth}%）`) : ''}${Number.isFinite(official.northeastGdp) ? row('东北地区生产总值', `${format(official.northeastGdp)} 亿元（+${official.northeastGrowth}%）`) : ''}</div></details>
-          <p class="atlas-memo">${htmlText(ctx.chinaOfficial.scope)}</p>
-          <a href="${esc(official.url)}" target="_blank" rel="noopener">${htmlText(official.revision.includes('年鉴') ? '《中国统计年鉴 2024》表 3-1（当年价）' : '国家统计局公告（{date}）', { date: official.published })} ↗</a>
-          <p class="atlas-memo">${htmlText('中国官方序列覆盖 {first}–{last} 年；后续修订可能改变当年值。', { first: formatYear(Number(Object.keys(ctx.chinaOfficial.series)[0])), last: formatYear(Number(Object.keys(ctx.chinaOfficial.series).at(-1))) })}</p>${ctx.chinaOfficial.populationNote && Number.isFinite(population) ? `<p class="atlas-memo">${htmlText(ctx.chinaOfficial.populationNote)}</p>` : ''}${chinaPopulationSpark(ctx.chinaOfficial)}${chinaSpark(ctx.chinaOfficial.series)}<p><button type="button" class="panel-action" data-export-china>${htmlText('下载官方序列 CSV')}</button></p></section>`;
-      } else {
-        content += `<p class="atlas-memo">${htmlText('中国官方序列自 {first} 年起；{year} 年暂无官方口径，下方显示世界银行序列。', { first: formatYear(Number(Object.keys(ctx.chinaOfficial?.series || { 1978: 1 })[0])), year: formatYear(year) })}</p>`;
-      }
+      content += renderChinaOfficial(ctx.chinaOfficial, year);
     } else if (c.sovereignId === 'CHN') {
       content += `<p class="atlas-memo">${htmlText('该地区按中国官方行政层级归属中华人民共和国。统计数字保留各自来源，不合并为全国总量。')}</p>`;
     }
     const note = ctx.missingNotes?.notes?.[c.id];
-    if (note && ctx.value(c.id, 'gdp', year) === null) {
+    if (!ctx.annualStatus && note && ctx.value(c.id, 'gdp', year) === null) {
       const entry = note.gdp || note.all;
       if (entry) content += `<p class="atlas-memo">${esc(t(entry.zh, entry.en))} <a href="${esc(entry.source)}" target="_blank" rel="noopener">${htmlText('来源')} ↗</a> <button type="button" class="link-button" data-action="feedback">${htmlText('反馈缺失或纠错')}</button></p>`;
     }
-    content += `<div class="atlas-stats">${stat('人口', people(c.id), worldBank(year))}${stat('经济总量', economy(c.id), `${formatYear(year)} · ${msg('名义 GDP')} · World Bank`)}${stat('预期寿命', format(value(c.id, 'life', year), '岁'), worldBank(year))}${stat('电力可及率', format(value(c.id, 'electric', year), '%'), worldBank(year))}</div>`;
-    if (lens.code) content += `<div class="detail-list">${row(lens.name, compactNumber(value(c.id, lens.id, year), lens.unit))}</div>`;
+    content += `<div class="atlas-stats">${stat('人口', people(c.id), worldBank(year))}${stat('经济总量', economy(c.id), `${formatYear(year)} · ${msg('名义 GDP')} · World Bank`)}${stat('预期寿命', observation(c.id, 'life', '岁', false), worldBank(year))}${stat('电力可及率', observation(c.id, 'electric', '%', false), worldBank(year))}</div>`;
+    if (lens.code) content += `<div class="detail-list">${row(lens.name, observation(c.id, lens.id, lens.unit))}</div>`;
     if (features.length) content += `<section class="inspector-section"><h3>${htmlText('主要居民点')}</h3><div class="quick-list">${features.map(quickCity).join('')}</div></section>`;
     content += `<div class="panel-buttons">${button(msg('比较历史指标'), 'explorer', '', true)}${button(msg('以此地为推演起点'), 'scenario')}${button(msg('查看顾问'), 'advisors')}${button(msg('标准与声明'), 'standards')}${button(msg('反馈与数据建议'), 'feedback')}</div>`;
-    content += yields(c.id, year, value);
+    if (!ctx.annualStatus) content += yields(c.id, year, value);
     if (!c.wdi) content += `<p class="atlas-memo">${htmlText('世界银行的年度表没有可单独匹配到此地的统计序列。格网和地点档案仍可浏览。')}</p>`;
   } else if (selection.type === 'cell') {
     const { cell, level, country, lat, lon } = selection;
@@ -144,73 +129,179 @@ export function renderInspector(host, ctx) {
   if (chinaExport) chinaExport.addEventListener('click', () => exportChinaOfficial(ctx.chinaOfficial));
 }
 
+const chinaIndustries = [
+  ['primary', '第一产业'], ['secondary', '第二产业'], ['tertiary', '第三产业'],
+];
+const chinaPopulationFields = [
+  ['population', '年末全国人口'], ['urban', '城镇常住人口'], ['rural', '乡村常住人口'],
+];
+const yearbookPopulationSource = 'yearbook-2024-table-2-1';
+const chinaAmount = (value) => `${format(value)} 亿元`;
+const chinaIncome = (value) => `${format(value)} 元`;
+const chinaRate = (value) => format(value, '%');
+const chinaPerMille = (value) => `${format(value)}‰`;
+const chinaGrowth = (value) => `${value > 0 ? '+' : ''}${chinaRate(value)}`;
+const chinaExtraFields = [
+  ['birthRate', '出生率', chinaPerMille],
+  ['deathRate', '死亡率', chinaPerMille],
+  ['naturalGrowthRate', '自然增长率', chinaPerMille],
+  ['surveyedUnemployment', '城镇调查失业率', chinaRate],
+  ['energyConsumption', '能源消费总量', (value) => `${format(value)} 亿吨标准煤`],
+  ['coalShare', '煤炭消费占比', chinaRate],
+  ['cleanEnergyShare', '清洁能源消费占比', chinaRate],
+  ['perCapitaGdp', '人均国内生产总值', chinaIncome],
+  ['gni', '国民总收入', chinaAmount],
+  ['laborProductivity', '全员劳动生产率', (value) => `${format(value)} 元/人`],
+  ['grainOutput', '粮食产量', (value) => `${format(value)} 万吨`],
+  ['merchandiseTrade', '货物进出口总额', chinaAmount],
+  ['retailSales', '社会消费品零售总额', chinaAmount],
+  ['rdExpenditure', '研发经费支出', chinaAmount, 'rdIntensity', (value) => `占 GDP ${chinaRate(value)}`],
+  ['disposableIncome', '居民人均可支配收入', chinaIncome],
+  ['urbanDisposableIncome', '城镇居民人均可支配收入', chinaIncome],
+  ['ruralDisposableIncome', '农村居民人均可支配收入', chinaIncome],
+  ['urbanizationRate', '常住人口城镇化率', chinaRate],
+  ['eastGdp', '东部地区生产总值', chinaAmount, 'eastGrowth', chinaGrowth],
+  ['centralGdp', '中部地区生产总值', chinaAmount, 'centralGrowth', chinaGrowth],
+  ['westGdp', '西部地区生产总值', chinaAmount, 'westGrowth', chinaGrowth],
+  ['northeastGdp', '东北地区生产总值', chinaAmount, 'northeastGrowth', chinaGrowth],
+];
+
+function chinaPopulation(entry, benchmark) {
+  const values = {}, sources = {};
+  for (const [key] of chinaPopulationFields) {
+    const fromRelease = Number.isFinite(entry?.[key]);
+    const value = fromRelease ? entry[key] : benchmark?.[key === 'population' ? 'total' : key];
+    values[key] = Number.isFinite(value) ? value : undefined;
+    if (Number.isFinite(value)) sources[key] = fromRelease ? 'annual-communique' : yearbookPopulationSource;
+  }
+  return { values, sources };
+}
+
+function renderChinaExtra(entry, year) {
+  const rows = [];
+  for (const [key, label, formatValue, extraKey, formatExtra] of chinaExtraFields) {
+    const value = entry[key], extra = extraKey && entry[extraKey];
+    if (!Number.isFinite(value) && !Number.isFinite(extra)) continue;
+    const amount = Number.isFinite(value) ? formatValue(value) : msg('无数据');
+    const suffix = Number.isFinite(extra) ? `（${formatExtra(extra)}）` : '';
+    rows.push(row(label, `${amount}${suffix}`));
+  }
+  return rows.length ? `<details class="atlas-extra"><summary>${htmlText('年度指标 · {year}', { year })}</summary><div class="detail-list">${rows.join('')}</div></details>` : '';
+}
+
+function renderChinaOfficial(official, year) {
+  const series = official?.series || {};
+  const entry = series[year];
+  const benchmarks = official?.populationBenchmarks;
+  const population = chinaPopulation(entry, benchmarks?.years?.[year]);
+  const yearText = formatYear(year);
+  const seriesYears = Object.keys(series);
+  const first = formatYear(Number(seriesYears[0] ?? 1978));
+  const sources = Object.values(population.sources);
+  if (!entry && !sources.length) {
+    return `<p class="atlas-memo">GDP · ${htmlText('中国官方序列自 {first} 年起；{year} 年暂无官方口径，下方显示世界银行序列。', { first, year: yearText })}</p>`;
+  }
+
+  const yearbookGdp = (entry?.url && entry.url === official.source?.yearbook?.url) || entry?.revision?.includes('年鉴');
+  const yearbookGdpLabel = '《中国统计年鉴 2024》表 3-1（当年价）';
+  const title = htmlText('中国官方经济基准');
+  const gdp = Number.isFinite(entry?.gdp)
+    ? `<p>${htmlText('{year} 年国内生产总值（{revision}）：{value} 亿元人民币', {
+      year: yearText,
+      revision: yearbookGdp ? t(entry.revision, msg(yearbookGdpLabel)) : msg(entry.revision),
+      value: format(entry.gdp),
+    })}</p>`
+    : `<p class="atlas-memo">${htmlText('{year} 年', { year: yearText })} · GDP · ${htmlText('无数据')}</p>`;
+  const industries = chinaIndustries.filter(([key]) => Number.isFinite(entry?.[key]))
+    .map(([key, label]) => row(label, chinaAmount(entry[key]))).join('');
+  const populationRows = chinaPopulationFields.filter(([key]) => Number.isFinite(population.values[key]))
+    .map(([key, label]) => {
+      const value = population.values[key];
+      const shown = getLocale() === 'zh-CN'
+        ? `${format(value)} 万人`
+        : format(value * 10000, '人');
+      return row(label, shown);
+    }).join('');
+  const populationSource = sources.includes(yearbookPopulationSource) && benchmarks.url
+    ? `<p class="atlas-memo"><a href="${esc(benchmarks.url)}" target="_blank" rel="noopener">${esc(t(benchmarks.source, `${msg('年鉴')} · 2024 · 2-1 · ${msg('人口')}`))} ↗</a></p>` : '';
+  const gdpSource = entry?.url
+    ? `<a href="${esc(entry.url)}" target="_blank" rel="noopener">${htmlText(yearbookGdp ? yearbookGdpLabel : '国家统计局公告（{date}）', { date: entry.published })} ↗</a>` : '';
+  const scope = official.scope ? `<p class="atlas-memo">${esc(t(official.scope, official.scopeEn))}</p>` : '';
+  const gdpNotes = entry ? `${scope}${gdpSource}
+    <p class="atlas-memo">${htmlText('中国官方序列覆盖 {first}–{last} 年；后续修订可能改变当年值。', { first, last: formatYear(Number(seriesYears.at(-1))) })}</p>` : '';
+  const populationNote = official.populationNote && sources.length
+    ? `<p class="atlas-memo">${htmlText(official.populationNote)}</p>` : '';
+  const gdpSeries = entry ? `${chinaSpark(series)}<p><button type="button" class="panel-action" data-export-china>${htmlText('下载官方序列 CSV')}</button></p>` : '';
+  return `<section class="inspector-section" data-china-official><h3>${title}</h3>${gdp}
+    ${industries || populationRows ? `<div class="detail-list">${industries}${populationRows}</div>` : ''}
+    ${entry ? renderChinaExtra(entry, yearText) : ''}${gdpNotes}${populationSource}${populationNote}${chinaPopulationSpark(official)}${gdpSeries}</section>`;
+}
+
 function chinaPopulationSpark(official) {
-  const points = [];
-  for (const [year, row] of Object.entries(official.populationBenchmarks?.years || {})) {
-    if (Number.isFinite(row.total)) points.push([Number(year), row.total]);
+  const byYear = new Map();
+  for (const [year, entry] of Object.entries(official.populationBenchmarks?.years || {})) {
+    if (Number.isFinite(entry.total)) byYear.set(Number(year), entry.total);
   }
-  for (const [year, entry] of Object.entries(official.series)) {
-    if (Number.isFinite(entry.population)) points.push([Number(year), entry.population]);
+  for (const [year, entry] of Object.entries(official.series || {})) {
+    if (Number.isFinite(entry.population)) byYear.set(Number(year), entry.population);
   }
-  points.sort((a, b) => a[0] - b[0]);
-  if (points.length < 2) return '';
-  const width = 320, height = 88, pad = 6;
-  const min = Math.min(...points.map(([, value]) => value));
-  const max = Math.max(...points.map(([, value]) => value));
-  const first = points[0][0], last = points.at(-1)[0];
-  const x = (year) => pad + ((year - first) / (last - first)) * (width - pad * 2);
-  const y = (value) => height - pad - ((value - min) / (max - min)) * (height - pad * 2);
-  const coords = points.map(([year, value]) => `${x(year).toFixed(1)} ${y(value).toFixed(1)}`);
-  const line = coords.map((point, index) => `${index ? 'L' : 'M'}${point}`).join(' ');
-  const area = `M${pad} ${height - pad} ${coords.map((point) => `L${point}`).join(' ')} L${width - pad} ${height - pad} Z`;
-  return `<figure class="china-spark" data-china-population><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${htmlText('1949–2025 年官方年末人口（万人，线性刻度）')}"><path class="spark-area" d="${area}"/><path class="spark-line" d="${line}"/></svg><figcaption>${htmlText('官方年末人口 · 1949–2025 · 万人')}</figcaption></figure>`;
+  return chinaSparkline([...byYear], 'data-china-population',
+    '1949–2025 年官方年末人口（万人，线性刻度）', '官方年末人口 · 1949–2025 · 万人');
 }
 
 function chinaSpark(series) {
   const points = Object.entries(series)
-    .map(([year, entry]) => [Number(year), entry.gdp])
-    .filter(([, value]) => Number.isFinite(value) && value > 0)
-    .sort((a, b) => a[0] - b[0]);
+    .filter(([, entry]) => Number.isFinite(entry.gdp) && entry.gdp > 0)
+    .map(([year, entry]) => [Number(year), Math.log10(entry.gdp)]);
+  return chinaSparkline(points, 'data-china-series',
+    '1978–2025 年官方 GDP（亿元人民币，对数刻度）', '官方 GDP · 1978–2025 · 对数刻度');
+}
+
+function chinaSparkline(points, attribute, label, caption) {
   if (points.length < 2) return '';
+  points.sort((a, b) => a[0] - b[0]);
   const width = 320, height = 88, pad = 6;
-  const min = Math.min(...points.map(([, value]) => value));
-  const max = Math.max(...points.map(([, value]) => value));
+  const values = points.map(([, value]) => value);
+  const min = Math.min(...values), max = Math.max(...values);
   const first = points[0][0], last = points.at(-1)[0];
   const x = (year) => pad + ((year - first) / (last - first)) * (width - pad * 2);
-  const y = (value) => height - pad - ((Math.log10(value) - Math.log10(min)) / (Math.log10(max) - Math.log10(min))) * (height - pad * 2);
+  const y = (value) => height - pad - (max === min ? .5 : (value - min) / (max - min)) * (height - pad * 2);
   const coords = points.map(([year, value]) => `${x(year).toFixed(1)} ${y(value).toFixed(1)}`);
   const line = coords.map((point, index) => `${index ? 'L' : 'M'}${point}`).join(' ');
   const area = `M${pad} ${height - pad} ${coords.map((point) => `L${point}`).join(' ')} L${width - pad} ${height - pad} Z`;
-  return `<figure class="china-spark" data-china-series><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${htmlText('1978–2025 年官方 GDP（亿元人民币，对数刻度）')}"><path class="spark-area" d="${area}"/><path class="spark-line" d="${line}"/></svg><figcaption>${htmlText('官方 GDP · 1978–2025 · 对数刻度')}</figcaption></figure>`;
+  return `<figure class="china-spark" ${attribute}><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${htmlText(label)}"><path class="spark-area" d="${area}"/><path class="spark-line" d="${line}"/></svg><figcaption>${htmlText(caption)}</figcaption></figure>`;
 }
 
-function exportChinaOfficial(official) {
-  const fields = ['year', 'gdp', 'primary', 'secondary', 'tertiary', 'manufacturing', 'realGrowthPercent',
+export function chinaOfficialCsv(official) {
+  // Preserve positional consumers of the original header. Discover additions across all GDP years.
+  const prefix = ['year', 'gdp', 'primary', 'secondary', 'tertiary', 'manufacturing', 'realGrowthPercent',
     'revision', 'published', 'population', 'urban', 'rural', 'populationSource', 'perCapitaGdp', 'gni',
     'laborProductivity', 'grainOutput', 'merchandiseTrade', 'retailSales', 'rdExpenditure', 'disposableIncome',
     'urbanizationRate', 'url'];
-  const quote = (value) => /[",\n]/.test(String(value ?? '')) ? `"${String(value).replace(/"/g, '""')}"` : String(value ?? '');
-  const lines = [fields.join(',')];
-  for (const [year, entry] of Object.entries(official.series).sort((a, b) => Number(a[0]) - Number(b[0]))) {
-    const benchmark = official.populationBenchmarks?.years?.[year];
-    const values = { ...entry };
-    if (!Number.isFinite(values.population) && benchmark) {
-      values.population = benchmark.total;
-      values.urban = benchmark.urban;
-      values.rural = benchmark.rural;
-      values.populationSource = 'yearbook-2024-table-2-1';
-    } else if (Number.isFinite(entry.population)) {
-      values.populationSource = 'annual-communique';
-    }
-    lines.push(fields.map((field) => quote(field === 'year' ? year : values[field])).join(','));
+  const years = Object.entries(official.series || {}).sort(([a], [b]) => Number(a) - Number(b));
+  const added = new Set(years.flatMap(([, entry]) => Object.keys(entry)));
+  for (const field of prefix) added.delete(field);
+  const fields = [...prefix, ...[...added].sort()];
+  const quote = (value) => {
+    if (value == null || typeof value === 'number' && !Number.isFinite(value)) return '';
+    const text = String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const lines = [fields.map(quote).join(',')];
+  for (const [year, entry] of years) {
+    const population = chinaPopulation(entry, official.populationBenchmarks?.years?.[year]);
+    const sources = [...new Set(Object.values(population.sources))];
+    const populationSource = sources.length > 1
+      ? Object.entries(population.sources).map(([key, source]) => `${key}=${source}`).join(';') : sources[0];
+    const values = { ...entry, ...population.values, year, populationSource };
+    lines.push(fields.map((field) => Object.hasOwn(values, field) ? quote(values[field]) : '').join(','));
   }
-  const blob = new Blob(['\ufeff' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'orbis-china-official.csv';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return `\ufeff${lines.join('\n')}\n`;
+}
+
+function exportChinaOfficial(official) {
+  const blob = new Blob([chinaOfficialCsv(official)], { type: 'text/csv;charset=utf-8' });
+  downloadBlob(blob, 'orbis-china-official.csv');
 }
 
 const advisors = [

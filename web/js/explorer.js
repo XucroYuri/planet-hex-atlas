@@ -1,10 +1,10 @@
 import { formatCount, formatYear, getLocale, msg, numberFormat, registerMessages, yearLabel } from "./i18n.js";
 import { continentName, countryName } from "./i18n-places.js";
+import { downloadBlob, ensureStylesheet, htmlElement, svgElement } from "./data.js";
 import explorer from "../i18n/explorer.js";
 
 registerMessages(explorer);
 
-const svgNamespace = "http://www.w3.org/2000/svg";
 const countryNames = new Intl.Collator(getLocale(), { numeric: true });
 const valueFormat = numberFormat({ maximumSignificantDigits: 6 });
 const tinyValueFormat = numberFormat({ notation: "scientific", maximumSignificantDigits: 17 });
@@ -25,18 +25,8 @@ const valueText = (value) => {
 const percent = (position) => `${position}%`;
 const plotPosition = (fraction) => 4 + 92 * fraction;
 
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function graphic(tag, attributes) {
-  const node = document.createElementNS(svgNamespace, tag);
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-  return node;
-}
+const element = (tag, className, text) => htmlElement(document, tag, className, text);
+const graphic = (tag, attributes) => svgElement(document, tag, attributes);
 
 function button(text, className) {
   const node = element("button", className, text);
@@ -150,14 +140,8 @@ function csvCell(value) {
 function downloadCsv(filename, headers, rows) {
   const parts = ["\ufeff", `${headers.map(csvCell).join(",")}\r\n`];
   for (const row of rows) parts.push(`${row.map(csvCell).join(",")}\r\n`);
-  const url = URL.createObjectURL(new Blob(parts, { type: "text/csv;charset=utf-8" }));
-  const link = element("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  const blob = new Blob(parts, { type: "text/csv;charset=utf-8" });
+  downloadBlob(blob, filename, { parent: document.body, delay: 2000 });
 }
 
 function closeHostDialog(host) {
@@ -171,15 +155,6 @@ function closeHostDialog(host) {
   });
   if (closeControl) closeControl.click();
   else if (dialog.open && typeof dialog.close === "function") dialog.close();
-}
-
-function ensureStylesheet() {
-  const href = new URL("../explorer.css", import.meta.url).href;
-  if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((link) => link.href === href)) return;
-  const link = element("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  document.head.append(link);
 }
 
 export function renderExplorer(host, ctx) {
@@ -208,7 +183,7 @@ export function renderExplorer(host, ctx) {
   historyField.select.value = "y";
   historyField.select.disabled = !metrics.length;
 
-  ensureStylesheet();
+  ensureStylesheet(document, new URL('../explorer.css', import.meta.url).href);
   const root = element("div", "orbis-explorer");
   root.lang = getLocale();
   const controls = element("div", "oe-controls");

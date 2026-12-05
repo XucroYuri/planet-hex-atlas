@@ -1,4 +1,4 @@
-import { formatCount, msg, registerMessages } from './i18n.js';
+import { formatCount, msg, registerMessages, yearLabel } from './i18n.js';
 import councilLabels from '../i18n/council.js';
 
 registerMessages(councilLabels);
@@ -106,6 +106,11 @@ export function checkProposal(state, policy) {
   if (typeof policy !== 'string' || !Object.hasOwn(COUNCIL_RULES.policies, policy)) {
     return { ok: false, reason: msg('请选择一项有效的议事行动。'), rules: [] };
   }
+  // Version 1 stores years as JSON numbers. The last safe year remains observable.
+  if (!Number.isSafeInteger(state.year) || state.year === Number.MAX_SAFE_INTEGER) {
+    const reason = `${msg('超出游戏范围')} (≤ ${yearLabel(Number.MAX_SAFE_INTEGER)})`;
+    return { ok: false, reason, rules: [] };
+  }
   const { cost, sponsor } = COUNCIL_RULES.policies[policy];
   const funded = state.budget >= cost;
   const rules = [{
@@ -192,7 +197,7 @@ export function advanceCouncil(state, policy) {
 
   const next = JSON.parse(JSON.stringify(state));
   next.round += 1;
-  next.year = next.origin.year + next.round;
+  next.year += 1;
   const { cost, sponsor, effects } = COUNCIL_RULES.policies[policy];
   const { capacity, recovery } = COUNCIL_RULES.budget;
   const restored = Math.min(recovery, capacity - (state.budget - cost));

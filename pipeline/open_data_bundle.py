@@ -17,31 +17,31 @@ SUFFIXES = {'.json', '.csv', '.txt', '.md'}
 STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-def collect():
+def collect(data=DATA):
     files = []
-    for path in sorted(DATA.rglob('*')):
+    for path in sorted(data.rglob('*')):
         if not path.is_file() or path.suffix.lower() not in SUFFIXES:
             continue
-        relative = path.relative_to(DATA)
+        relative = path.relative_to(data)
         if any(part in EXCLUDED_DIRS for part in relative.parts):
             continue
         files.append(path)
     return files
 
 
-def build(out):
-    files = collect()
+def build(out, data=DATA):
+    files = collect(data)
     entries = []
     for path in files:
         payload = path.read_bytes()
-        entries.append({'path': path.relative_to(DATA).as_posix(), 'bytes': len(payload),
+        entries.append({'path': path.relative_to(data).as_posix(), 'bytes': len(payload),
                         'sha256': hashlib.sha256(payload).hexdigest()})
-    atlas = json.loads((DATA / 'atlas.json').read_text())
-    launches = json.loads((DATA / 'space' / 'launches.json').read_text())
-    market = json.loads((DATA / 'markets' / 'index.json').read_text())
-    history = json.loads((DATA / 'history' / 'catalog.json').read_text())
-    official = json.loads((DATA / 'china-official.json').read_text())
-    annual_years = sorted(int(path.stem) for path in (DATA / 'annual').glob('*.json'))
+    atlas = json.loads((data / 'atlas.json').read_text())
+    launches = json.loads((data / 'space' / 'launches.json').read_text())
+    market = json.loads((data / 'markets' / 'index.json').read_text())
+    history = json.loads((data / 'history' / 'catalog.json').read_text())
+    official = json.loads((data / 'china-official.json').read_text())
+    annual_years = sorted(int(path.stem) for path in (data / 'annual').glob('*.json'))
     manifest = {
         'schema': 1,
         'license': 'Code MIT; data per source licenses, see ATTRIBUTION.txt',
@@ -66,7 +66,7 @@ def build(out):
             archive.writestr(info, payload)
         add('manifest.json', manifest_text.encode())
         for path in files:
-            add(path.relative_to(DATA).as_posix(), path.read_bytes())
+            add(path.relative_to(data).as_posix(), path.read_bytes())
     return manifest
 
 

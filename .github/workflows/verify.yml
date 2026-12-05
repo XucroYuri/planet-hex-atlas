@@ -24,6 +24,8 @@ jobs:
           python-version: '3.12'
       - name: Install pipeline dependencies
         run: uv sync --frozen
+      - name: H3 parent aggregation and rounding invariants
+        run: uv run --frozen python tests/h3_invariants_test.py
       - name: Release isolation and URL rules
         run: uv run --frozen python pipeline/test_release.py
       - name: China source audit (external blockers may remain)

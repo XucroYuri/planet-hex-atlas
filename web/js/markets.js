@@ -1,3 +1,5 @@
+import { downloadBlob } from './data.js';
+
 const DATA = new URL('../data/markets/', import.meta.url);
 const STYLESHEET = new URL('../markets.css', import.meta.url).href;
 const WORKER = new URL('./market-worker.js', import.meta.url);
@@ -95,8 +97,26 @@ export function marketRange(rows, period, from, to) {
   return { from: date < first ? first : date, to: last };
 }
 
+// This public helper also accepts unsorted input and preserves its order.
 export function rowsInMarketRange(rows, { from, to }) {
   return rows.filter(row => (!from || row.date >= from) && (!to || row.date <= to));
+}
+
+function dateBoundary(rows, date, afterEqual) {
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const day = rows[mid].date;
+    if (day < date || (afterEqual && day === date)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+// Both market data producers publish ascending ISO dates. The slice end is exclusive.
+export function marketRangeIndices(rows, { from, to }) {
+  if (from && to && from > to) return [0, 0];
+  return [from ? dateBoundary(rows, from, false) : 0, to ? dateBoundary(rows, to, true) : rows.length];
 }
 
 function csvCell(value) {
@@ -120,32 +140,30 @@ export function marketCsv(symbol, rows, isLocal) {
 
 function downloadCsv(symbol, rows, isLocal) {
   const blob = new Blob([marketCsv(symbol, rows, isLocal)], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const download = el('a', { href: url, download: `${symbol.code}-${rows[0].date}-${rows.at(-1).date}.csv`, hidden: '' });
-  document.body.append(download);
-  download.click();
-  download.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  downloadBlob(blob, `${symbol.code}-${rows[0].date}-${rows.at(-1).date}.csv`, { parent: document.body, delay: 30_000 });
 }
 
 function tradedClose(row) {
   return row.close > 0 && row.volume !== 0;
 }
 
-function drawChart(canvas, rows, axis, dateLabel) {
+function drawChart(canvas, rows, axis, dateLabel, previous) {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
   const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const style = getComputedStyle(canvas);
+  const grid = style.getPropertyValue('--market-line').trim();
+  const priceInk = style.getPropertyValue('--market-teal').trim();
+  const volumeInk = style.getPropertyValue('--market-copper').trim();
+  const mutedInk = style.getPropertyValue('--market-muted').trim();
+  const appearance = [width, height, ratio, grid, priceInk, volumeInk, mutedInk].join('|');
+  if (previous?.rows === rows && previous.appearance === appearance) return previous;
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
   const pen = canvas.getContext('2d');
   if (!pen || !rows.length) return;
   pen.scale(ratio, ratio);
-  const style = getComputedStyle(canvas);
-  const grid = style.getPropertyValue('--market-line').trim();
-  const priceInk = style.getPropertyValue('--market-teal').trim();
-  const volumeInk = style.getPropertyValue('--market-copper').trim();
   pen.font = '11px system-ui, sans-serif';
   pen.textBaseline = 'middle';
 
@@ -213,12 +231,13 @@ function drawChart(canvas, rows, axis, dateLabel) {
   });
   pen.stroke();
 
-  pen.fillStyle = style.getPropertyValue('--market-muted').trim();
+  pen.fillStyle = mutedInk;
   const ticks = first === last ? [first] : (width < 390 ? [first, last] : [first, (first + last) / 2, last]);
   ticks.forEach((time, index) => {
     pen.textAlign = ticks.length === 1 ? 'center' : (index === 0 ? 'left' : (index === ticks.length - 1 ? 'right' : 'center'));
     pen.fillText(dateLabel.format(time), xAt(time), height - 10);
   });
+  return { rows, appearance };
 }
 
 export function renderMarkets(host, ctx) {
@@ -240,6 +259,11 @@ export function renderMarkets(host, ctx) {
   let fileName = '';
   let hits = [];
   let shownRows = [];
+  let displayedWindow = null;
+  let displayedPage = -1;
+  let headerDataset = null;
+  let displayedTableRows = [];
+  let canvasState;
   let watching;
   let readQuotes = null;
 
@@ -346,17 +370,30 @@ export function renderMarkets(host, ctx) {
     const columns = dataset === local ? [...COLUMNS, ...LOCAL_COLUMNS] : COLUMNS;
     const first = dataset.page * PAGE_SIZE;
     const end = Math.min(first + PAGE_SIZE, shownRows.length);
-    header.replaceChildren(...columns.map(([, zh, en]) => el('th', { scope: 'col' }, translate(zh, en))));
-    tableBody.replaceChildren(...shownRows.slice(shownRows.length - end, shownRows.length - first).reverse().map(row =>
-      el('tr', {}, ...columns.map(([key]) => {
-        const value = row[key];
-        if (key === 'date') {
-          return el('th', { scope: 'row' }, el('time', { datetime: value }, formatDate(value)),
-            ...(row.volume === 0 ? [el('small', { class: 'market-no-trade' }, translate('无成交', 'No trades'))] : []));
-        }
-        const label = value == null ? '—' : (key === 'dividendYield' ? percent.format(value / 100) : number.format(value));
-        return el('td', {}, label);
-      }))));
+    if (headerDataset !== dataset) {
+      header.replaceChildren(...columns.map(([, zh, en]) => el('th', { scope: 'col' }, translate(zh, en))));
+      headerDataset = dataset;
+      displayedTableRows = [];
+    }
+    const visibleRows = shownRows.slice(shownRows.length - end, shownRows.length - first).reverse();
+    let prefix = 0;
+    while (prefix < visibleRows.length && prefix < displayedTableRows.length && visibleRows[prefix] === displayedTableRows[prefix]) prefix++;
+    if (prefix !== visibleRows.length || prefix !== displayedTableRows.length) {
+      const previousNodes = new Map(displayedTableRows.map((row, index) => [row, tableBody.children[index]]));
+      while (tableBody.children.length > prefix) tableBody.lastElementChild.remove();
+      tableBody.append(...visibleRows.slice(prefix).map(row => previousNodes.get(row) ??
+        el('tr', {}, ...columns.map(([key]) => {
+          const value = row[key];
+          if (key === 'date') {
+            return el('th', { scope: 'row' }, el('time', { datetime: value }, formatDate(value)),
+              ...(row.volume === 0 ? [el('small', { class: 'market-no-trade' }, translate('无成交', 'No trades'))] : []));
+          }
+          const label = value == null ? '—' : (key === 'dividendYield' ? percent.format(value / 100) : number.format(value));
+          return el('td', {}, label);
+        }))));
+      displayedTableRows = visibleRows;
+    }
+    displayedPage = dataset.page;
     previous.disabled = !first;
     next.disabled = end >= shownRows.length;
     const total = number.format(shownRows.length);
@@ -365,26 +402,50 @@ export function renderMarkets(host, ctx) {
   }
 
   function redraw() {
-    if (!chartArea.hidden && !history.hidden) drawChart(chart, shownRows, axis.format, dateTick);
+    if (chartAttributes.takeRecords().length) canvasState = undefined;
+    if (chartArea.hidden || history.hidden) return;
+    canvasState = drawChart(chart, shownRows, axis.format, dateTick, canvasState);
+    // A successful paint sets the backing size itself.
+    chartAttributes.takeRecords();
   }
 
   function updateHistory() {
-    const { selected, rows, period } = dataset;
+    const { selected, rows } = dataset;
     history.hidden = !selected || !rows.length;
-    if (history.hidden) { shownRows = []; return; }
+    if (history.hidden) {
+      shownRows = [];
+      displayedWindow = null;
+      return;
+    }
     name.textContent = selected.name ? `${selected.name} · ${selected.code}` : selected.code;
     const currency = selected.currency || translate('币种未知', 'Currency unknown');
     const span = interval(rows[0].date, rows.at(-1).date);
     const count = number.format(rows.length);
     coverage.textContent = translate(`${currency} · ${span} · ${count} 条日记录`, `${currency} · ${span} · ${count} daily records`);
     priceLegend.textContent = translate(`收盘价（${currency}）`, `Close (${currency})`);
+    updateRange();
+  }
 
+  function updateRange() {
+    if (history.hidden) return;
+    const { rows, period } = dataset;
     const range = marketRange(rows, period, dataset.from, dataset.to);
-    from.value = range.from;
-    to.value = range.to;
-    for (const [key, button] of periods) button.setAttribute('aria-pressed', String(key === period));
+    if (from.value !== range.from) from.value = range.from;
+    if (to.value !== range.to) to.value = range.to;
+    for (const [key, button] of periods) {
+      const pressed = String(key === period);
+      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
+    }
     const invalid = Boolean(range.from && range.to && range.from > range.to);
-    shownRows = invalid ? [] : rowsInMarketRange(rows, range);
+    const [start, end] = marketRangeIndices(rows, range);
+    const previous = displayedWindow;
+    if (previous?.dataset === dataset && previous.rows === rows && previous.start === start && previous.end === end && previous.invalid === invalid) {
+      if (shownRows.length && displayedPage !== dataset.page) updateTable();
+      redraw();
+      return;
+    }
+    displayedWindow = { dataset, rows, start, end, invalid };
+    shownRows = rows.slice(start, end);
     const empty = !shownRows.length;
     rangeStatus.textContent = invalid ? translate('起始日期须早于或等于结束日期。', 'The start date must be on or before the end date.')
       : empty ? translate('此时间范围内没有记录。', 'No records in this date range.') : '';
@@ -552,25 +613,29 @@ export function renderMarkets(host, ctx) {
   for (const [key, button] of periods) button.addEventListener('click', () => {
     dataset.period = key;
     dataset.page = 0;
-    updateHistory();
+    updateRange();
   });
   for (const input of [from, to]) input.addEventListener('change', () => {
     dataset.period = null;
     dataset.from = from.value;
     dataset.to = to.value;
     dataset.page = 0;
-    updateHistory();
+    updateRange();
   });
   previous.addEventListener('click', () => { dataset.page -= 1; updateTable(); });
   next.addEventListener('click', () => { dataset.page += 1; updateTable(); });
   exportButton.addEventListener('click', () => downloadCsv(dataset.selected, shownRows, dataset === local));
 
+  const chartAttributes = new MutationObserver(() => { canvasState = undefined; });
+  chartAttributes.observe(chart, { attributes: true, attributeFilter: ['width', 'height'] });
+  chart.addEventListener('contextrestored', () => { canvasState = undefined; redraw(); }, { signal: abort.signal });
   const resize = new ResizeObserver(redraw);
   resize.observe(chart);
   const dialog = host.closest('dialog');
   function dispose() {
     abort.abort();
     resize.disconnect();
+    chartAttributes.disconnect();
     watching?.disconnect();
     worker?.terminate();
     dialog?.removeEventListener('close', dispose);

@@ -1,4 +1,5 @@
 export default [
+  ['重试', 'Retry', '重試', 'Reintentar', 'Réessayer', '再試行', '다시 시도', 'إعادة المحاولة'],
   ['更多研究', 'Research', '更多研究', 'Investigación', 'Recherche', '研究', '연구', 'البحث'],
   ['观测数据加载中', 'Loading observations', '觀測資料載入中', 'Cargando observaciones', 'Chargement des observations', '観測値を読み込み中', '관측 자료 불러오는 중', 'جارٍ تحميل البيانات'],
   ['年度数据加载失败，点击年份可重试。', 'The selected year could not be loaded. Select it again to retry.', '年度資料載入失敗，請重新選擇。', 'No se pudo cargar el año. Vuelve a seleccionarlo.', 'Chargement impossible. Sélectionnez à nouveau l’année.', '年度データを読み込めません。もう一度選択してください。', '연도 자료를 불러오지 못했습니다. 다시 선택하세요.', 'تعذر تحميل بيانات السنة. اختر السنة مجددًا.'],

@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
-SCRIPT = """() => new Promise(resolve => {
+SCRIPT = r"""() => new Promise(resolve => {
   const out = { lcp: 0, cls: 0 };
   new PerformanceObserver(list => {
     for (const entry of list.getEntries()) out.lcp = entry.startTime;

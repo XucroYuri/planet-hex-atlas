@@ -1,4 +1,5 @@
-import { esc, load, localizeMetric } from './data.js';
+import { downloadBlob, esc, load, localizeMetric } from './data.js';
+import { formatCount, formatYear, htmlText } from './i18n.js';
 
 // Every entry states a useful acquisition route and a testable condition for admitting the next dataset.
 const backlog = [
@@ -44,13 +45,25 @@ export function renderWishlist(host,ctx) {
     }).join('');
   };
   host.querySelector('select').onchange=draw; draw();
-  void loadCoverage();
+  const box = host.querySelector('[data-coverage-summary]');
+  const retryButton = `<button type="button" class="panel-action" data-retry-coverage>${esc(t('重试','Retry'))}</button>`;
+  box.addEventListener('click', event => {
+    const retry = event.target.closest('[data-retry-coverage]');
+    if (!retry || retry.disabled) return;
+    box.tabIndex = -1;
+    box.focus({ preventScroll: true });
+    retry.disabled = true;
+    void loadCoverage();
+  }, { signal: ctx.signal });
+  return loadCoverage();
 
   async function loadCoverage() {
-    const box=host.querySelector('[data-coverage-summary]');
+    box.setAttribute('aria-busy', 'true');
     const labels=[['population','人口估计','Population'],['gdp','人均 GDP','GDP per capita'],['lifeExpectancy','预期寿命','Life expectancy'],['literacy','成人识字率','Adult literacy'],['cropland','耕地总面积','Cropland area'],['pasture','牧场面积','Pasture area'],['density','历史人口密度','Historical population density'],['worldGdp','全球 GDP 总量','World GDP'],['urbanShare','城镇人口占比','Urban population share'],['officialPopulation','中国官方年末人口','Official year-end population'],['officialGdp','中国官方 GDP（人民币）','Official GDP in CNY'],['arable','可耕地占比','Arable share'],['census','人口普查实报','Census counts']];
     try {
       const [annual,history,provenance,launches,market]=await Promise.all([load(`annual/${ctx.year}.json`),load('history/catalog.json'),load('history/sources.json'),load('space/launches.json').catch(()=>null),load('markets/index.json').catch(()=>null)]);
+      if (ctx.signal?.aborted || !box.isConnected) return;
+      const missing = [!launches && t('太空发射序列','Space launch series'), !market && t('市场数据目录','Market data index')].filter(Boolean);
       const regions=Object.values(annual.regions);
       const total=regions.length;
       const rows=ctx.metrics.map((metric)=>{
@@ -71,15 +84,14 @@ export function renderWishlist(host,ctx) {
         <h4>${esc(t('历史序列','Historical series'))}</h4>
         <div class="table-scroll"><table><caption>${esc(t('历史数据的总发布值与地区数，全球序列的时间范围','Published values, covered areas and world span for each historical series'))}</caption><thead><tr><th scope="col">${esc(t('指标','Indicator'))}</th><th scope="col">${esc(t('地区数','Areas'))}</th><th scope="col">${esc(t('发布值','Published values'))}</th><th scope="col">${esc(t('全球范围','World span'))}</th><th scope="col">${esc(t('来源','Source'))}</th></tr></thead><tbody>${historyRows.map(row=>{let host='';try{host=new URL(row.url).hostname.replace(/^www\./,'')}catch{}return `<tr><th scope="row">${esc(row.name)}</th><td>${row.areas}</td><td>${row.rows.toLocaleString(ctx.locale||undefined)}</td><td>${row.first==null?'—':`${row.first}–${row.last}`}</td><td>${host?`<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(host)} ↗</a>`:'—'}</td></tr>`}).join('')}</tbody></table></div>
         <p><button type="button" class="panel-action" data-export-coverage>${esc(t('下载覆盖数据 CSV','Download coverage CSV'))}</button> <button type="button" class="panel-action" data-export-metrics>${esc(t('下载指标字典 CSV','Download indicator dictionary CSV'))}</button></p>
-        ${launches || market ? `<h4>${esc(t('其他数据集','Other datasets'))}</h4><ul class="coverage-other">${launches ? `<li>${esc(t('太空发射：{years} 年、{parties} 个登记方、{objects} 个入轨物体（{year} 年 {count} 个）', {
-          years: launches.years.length, parties: Object.keys(launches.countries).length,
-          objects: launches.totals.objects.toLocaleString(ctx.locale || undefined),
-          year: launches.totals.latest.year, count: launches.totals.latest.count.toLocaleString(ctx.locale || undefined),
-        }))} <a href="${esc(launches.source.chart)}" target="_blank" rel="noopener">OWID ↗</a> <button type="button" class="coverage-csv" data-export-launches aria-label="${esc(t('下载发射序列 CSV','Download launch series CSV'))}">CSV</button></li>` : ''}${market ? `<li>${esc(t('市场快照：{symbols} 只证券、{sessions} 个交易日、{rows} 条逐日记录（{first}–{last}）', {
-          symbols: market.symbols.length.toLocaleString(ctx.locale || undefined),
-          sessions: market.sessions.toLocaleString(ctx.locale || undefined),
-          rows: market.rows.toLocaleString(ctx.locale || undefined), first: market.first, last: market.last,
-        }))} <a href="./data/markets/index.json" download>JSON</a> <button type="button" class="coverage-csv" data-export-market aria-label="${esc(t('下载市场目录 CSV','Download market catalog CSV'))}">CSV</button></li>` : ''}<li>${esc(t('本地 A 股：仅在你的浏览器中读取本地文件，本站不保存或再分发。','Local A-shares: files are read in your browser only; nothing is uploaded or redistributed.'))}</li></ul>` : ''}
+        <h4>${esc(t('其他数据集','Other datasets'))}</h4><ul class="coverage-other">${launches ? `<li>${htmlText('太空发射：{years} 年、{parties} 个登记方、{objects} 个入轨物体（{year} 年 {count} 个）', {
+          years: formatCount(launches.years.length), parties: formatCount(Object.keys(launches.countries).length),
+          objects: formatCount(launches.totals.objects),
+          year: formatYear(launches.totals.latest.year), count: formatCount(launches.totals.latest.count),
+        })} <a href="${esc(launches.source.chart)}" target="_blank" rel="noopener">OWID ↗</a> <button type="button" class="coverage-csv" data-export-launches aria-label="${esc(t('下载发射序列 CSV','Download launch series CSV'))}">CSV</button></li>` : ''}${market ? `<li>${htmlText('市场快照：{symbols} 只证券、{sessions} 个交易日、{rows} 条逐日记录（{first}–{last}）', {
+          symbols: formatCount(market.symbols.length), sessions: formatCount(market.sessions),
+          rows: formatCount(market.rows), first: market.first, last: market.last,
+        })} <a href="./data/markets/index.json" download>JSON</a> <button type="button" class="coverage-csv" data-export-market aria-label="${esc(t('下载市场目录 CSV','Download market catalog CSV'))}">CSV</button></li>` : ''}<li>${esc(t('本地 A 股：仅在你的浏览器中读取本地文件，本站不保存或再分发。','Local A-shares: files are read in your browser only; nothing is uploaded or redistributed.'))}</li>${missing.length ? `<li>${esc(missing.join(' · '))} ${retryButton}</li>` : ''}</ul>
         <p class="coverage-note">${esc(t('缺失原因与来源见“资料 → 数据来源与方法”，逐项取得的原始文件校验值见 source-lock.json。','Missing reasons and sources are in Data sources and methods; per-file checksums are in source-lock.json.'))}</p>
         <p><button type="button" class="panel-action" data-action="feedback">${esc(t('反馈缺失或纠错','Report a gap or correction'))}</button></p>`;
       const exporter = box.querySelector('[data-export-coverage]');
@@ -88,12 +100,15 @@ export function renderWishlist(host,ctx) {
       const annualButton = host.querySelector('[data-export-annual]');
       if (annualButton) {
         annualButton.disabled = false;
-        annualButton.addEventListener('click', () => exportAnnual(annual, ctx));
+        annualButton.onclick = () => exportAnnual(annual, ctx);
       }
       box.querySelector('[data-export-launches]')?.addEventListener('click', () => exportLaunches(launches));
       box.querySelector('[data-export-market]')?.addEventListener('click', () => exportMarketCatalog(market));
     } catch {
-      box.innerHTML=`<p class="coverage-note">${esc(t('覆盖概览暂时无法载入。','Coverage overview is temporarily unavailable.'))}</p>`;
+      if (ctx.signal?.aborted || !box.isConnected) return;
+      box.innerHTML=`<p class="coverage-note">${esc(t('覆盖概览暂时无法载入。','Coverage overview is temporarily unavailable.'))} ${retryButton}</p>`;
+    } finally {
+      box.removeAttribute('aria-busy');
     }
   }
 }
@@ -109,13 +124,7 @@ function exportCoverage(rows, historyRows) {
     lines.push(['history', row.name, '', '', '', row.areas, row.rows,
       row.first == null ? '' : `${row.first}–${row.last}`].map(quote).join(','));
   }
-  const blob = new Blob(['\ufeff' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'orbis-coverage.csv';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadCsv(lines, 'orbis-coverage.csv');
 }
 
 function exportAnnual(annual, ctx) {
@@ -124,23 +133,12 @@ function exportAnnual(annual, ctx) {
   for (const [region, values] of Object.entries(annual.regions)) {
     lines.push([region, ...ids.map((id) => (Number.isFinite(values[id]) ? values[id] : ''))].join(','));
   }
-  const blob = new Blob(['\ufeff' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `orbis-annual-${annual.year}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadCsv(lines, `orbis-annual-${annual.year}.csv`);
 }
 
 function downloadCsv(lines, filename) {
   const blob = new Blob(['\ufeff' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename);
 }
 
 function exportLaunches(launches) {

@@ -66,14 +66,18 @@
 
 .oa-scenario label,
 .oa-scenario legend,
-.oa-scenario h4 {
+.oa-scenario h4,
+.oa-scenario .oas-advance-status,
+.oa-scenario .oas-formulas dt {
   font-weight: 650;
 }
 
 .oa-scenario .oas-context,
 .oa-scenario .oas-note,
 .oa-scenario .oas-unit,
-.oa-scenario .oas-muted {
+.oa-scenario .oas-muted,
+.oa-scenario .oas-reading dt,
+.oa-scenario :where(.oas-compare-values dt, .oas-delta, .oas-chart-observed, .oas-chart-empty) {
   color: var(--oas-muted);
   font-size: 0.8125rem;
 }
@@ -176,11 +180,6 @@
   overflow-wrap: anywhere;
 }
 
-.oa-scenario .oas-reading dt {
-  color: var(--oas-muted);
-  font-size: 0.8125rem;
-}
-
 .oa-scenario .oas-reading dd,
 .oa-scenario .oas-compare-values dd {
   font-family: var(--oas-numeric);
@@ -269,10 +268,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.oa-scenario .oas-advance-status {
-  font-weight: 650;
 }
 
 .oa-scenario .oas-timeline {
@@ -436,11 +431,6 @@
   border-inline-start: 2px solid var(--oas-path-color);
 }
 
-.oa-scenario :where(.oas-compare-values dt, .oas-delta, .oas-chart-observed, .oas-chart-empty) {
-  color: var(--oas-muted);
-  font-size: 0.8125rem;
-}
-
 .oa-scenario .oas-delta {
   display: block;
   font: 400 0.8125rem/1.35 system-ui, sans-serif;
@@ -498,10 +488,6 @@
   border-top: 1px solid var(--oas-rule);
 }
 
-.oa-scenario .oas-formulas dt {
-  font-weight: 650;
-}
-
 .oa-scenario :where(.oas-formulas code, .oas-equation) {
   font: 0.8125rem/1.5 var(--oas-numeric);
   overflow-wrap: anywhere;
@@ -524,10 +510,6 @@
   .oa-scenario .oas-origin-controls button {
     grid-column: 1 / -1;
     justify-self: start;
-  }
-
-  .oa-scenario :where(.oas-floor, .oas-formulas > div) {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .oa-scenario .oas-floor label {

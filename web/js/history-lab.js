@@ -1,3 +1,5 @@
+import { downloadBlob, ensureStylesheet, htmlElement, svgElement } from './data.js';
+
 export const HISTORY_TRANSLATIONS = Object.freeze({
   title: { zh: '深时历史工作台', en: 'Deep-time history lab' },
   intro: { zh: '从早期智人的测年证据，追溯人口、土地与经济的历史序列。', en: 'Explore dated evidence of early humans and historical series on population, land, and economies.' },
@@ -180,7 +182,7 @@ export const HISTORY_TRANSLATIONS = Object.freeze({
 });
 
 const DATA_URL = new URL('../data/history/', import.meta.url);
-const STYLE_URL = new URL('../history.css', import.meta.url);
+const STYLE_URL = new URL('../history.css', import.meta.url).href;
 const FILES = new Map();
 const PERIODS = {
   all: [-Infinity, Infinity],
@@ -324,21 +326,8 @@ function localize(ctx) {
   return { tr, area, collator, number, year, span, percent, scientific, compact, dates, locale };
 }
 
-function attachStyles(doc) {
-  if ([...doc.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === STYLE_URL.href)) return;
-  const link = doc.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = STYLE_URL.href;
-  doc.head.append(link);
-}
-
 function elements(doc) {
-  const node = (tag, className, text) => {
-    const element = doc.createElement(tag);
-    if (className) element.className = className;
-    if (text !== undefined) element.textContent = text;
-    return element;
-  };
+  const node = (tag, className, text) => htmlElement(doc, tag, className, text);
   const button = (text, action, className = 'hl-button') => {
     const control = node('button', className, text);
     control.type = 'button';
@@ -377,66 +366,49 @@ function elements(doc) {
     }
     grid.createCaption().textContent = caption;
     wrapper.append(grid);
-    return { wrapper, body: grid.createTBody() };
+    const body = grid.createTBody();
+    const appendRow = (...cells) => {
+      const row = body.insertRow();
+      for (const content of cells) {
+        const cell = row.insertCell();
+        if (content) cell.append(content);
+      }
+      return row;
+    };
+    return { wrapper, appendRow };
   };
   return { node, button, link, select, option, table };
 }
 
-function exportSeriesCsv(id, metric, points) {
+function exportSeriesCsv(id, metric, samples) {
   const lines = ['year,value,unit,status,source'];
-  for (const [year, value] of points) {
-    lines.push([year, value, METRICS[metric].unit, METRICS[metric].status, pointSource(metric, id, year)].join(','));
-  }
+  const { unit, status } = METRICS[metric];
+  for (const { date, value, source } of samples) lines.push([date, value, unit, status, source].join(','));
   const blob = new Blob(['\ufeff' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `orbis-${id}-${metric}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, `orbis-${id}-${metric}.csv`);
 }
 
 function publishedValue(locale, metric, value, withUnit = false) {
-  if (metric === 'arable' || METRICS[metric].unit === 'percent') return locale.percent.format(value / 100);
-  if (metric === 'worldGdp') {
-    const shown = locale.compact.format(value);
-    return withUnit ? `${shown} ${locale.tr(METRICS[metric].unit)}` : shown;
-  }
-  return withUnit
-    ? `${locale.number(value)} ${locale.tr(METRICS[metric].unit, { year: locale.dates.format(2011) })}`
-    : locale.number(value);
+  const { unit } = METRICS[metric];
+  if (metric === 'arable' || unit === 'percent') return locale.percent.format(value / 100);
+  const shown = metric === 'worldGdp' ? locale.compact.format(value) : locale.number(value);
+  if (!withUnit) return shown;
+  const parameters = metric === 'worldGdp' ? undefined : { year: locale.dates.format(2011) };
+  return `${shown} ${locale.tr(unit, parameters)}`;
 }
 
-function pointGaps(points, first, last) {
-  const rows = [];
-  let next = calendarYear(first);
-  for (const [year, value] of points) {
-    const current = calendarYear(year);
-    if (next < current) rows.push({ missing: [sourceYear(next), sourceYear(current - 1)] });
-    rows.push({ year, value });
-    next = current + 1;
-  }
-  if (next <= calendarYear(last)) rows.push({ missing: [sourceYear(next), last] });
-  return rows;
-}
-
-function drawChart(frame, points, fit, metric, area, locale, onPick) {
+function drawChart(frame, samples, fit, metric, locale, onPick) {
   const { tr, year, compact } = locale;
   const doc = frame.ownerDocument;
-  const svg = (tag, attributes, text) => {
-    const element = doc.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
-    if (text !== undefined) element.textContent = text;
-    return element;
-  };
+  const svg = (tag, attributes, text) => svgElement(doc, tag, attributes, text);
   const width = 720;
   const height = 260;
   const plot = { left: 72, right: 660, top: 15, bottom: 220 };
   const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': tr('series') });
-  const first = calendarYear(points[0][0]);
-  const last = calendarYear(points.at(-1)[0]);
-  const marks = fit.status === 'ok' ? fit.predictions : [];
-  const values = points.map(([, value]) => value).concat(marks.flatMap(row => [row.model, row.baseline]));
+  const first = samples[0].time;
+  const last = samples.at(-1).time;
+  const marks = fit.predictions ?? [];
+  const values = samples.map(point => point.value).concat(marks.flatMap(row => [row.model, row.baseline]));
   const minimum = Math.min(...values);
   const maximum = Math.max(...values);
   const pad = (maximum - minimum || maximum || 1) * 0.06;
@@ -460,13 +432,8 @@ function drawChart(frame, points, fit, metric, area, locale, onPick) {
     chart.append(svg('text', { x: projectX(tick), y: plot.bottom + 25, 'text-anchor': 'middle' }, year(sourceYear(tick))));
   }
 
-  const path = points.map(([date, value], index) => {
-    const previous = points[index - 1]?.[0];
-    const join = calendarYear(date) - calendarYear(previous) === 1
-      && pointSource(metric, area, date) === pointSource(metric, area, previous);
-    return `${join ? 'L' : 'M'}${projectX(calendarYear(date))},${projectY(value)}`;
-  }).join(' ');
-  chart.append(svg('path', { d: path, class: `hl-line hl-${METRICS[metric].status}` }));
+  const line = svg('path', { d: '', class: `hl-line hl-${METRICS[metric].status}` });
+  chart.append(line);
   for (const { year: date, model, baseline } of marks) {
     const x = projectX(calendarYear(date));
     chart.append(
@@ -474,22 +441,24 @@ function drawChart(frame, points, fit, metric, area, locale, onPick) {
       svg('circle', { cx: x, cy: projectY(model), r: 2.9, class: 'hl-fit-mark' }),
     );
   }
-  for (const [date, value] of points) {
-    const x = projectX(calendarYear(date));
-    const y = projectY(value);
-    const attrs = { class: `hl-point hl-${METRICS[metric].status}`, 'data-year': date };
-    const mark = METRICS[metric].status === 'observed'
+  const path = [];
+  for (const point of samples) {
+    const x = projectX(point.time);
+    const y = projectY(point.value);
+    path.push(`${point.join ? 'L' : 'M'}${x},${y}`);
+    const attrs = { class: `hl-point hl-${METRICS[metric].status}`, 'data-year': point.date };
+    point.mark = METRICS[metric].status === 'observed'
       ? svg('rect', { ...attrs, x: x - 3, y: y - 3, width: 6, height: 6 })
       : svg('circle', { ...attrs, cx: x, cy: y, r: 2.8 });
-    mark.append(svg('title', {}, `${year(date)} · ${publishedValue(locale, metric, value)}`));
-    chart.append(mark);
+    point.mark.append(svg('title', {}, `${point.label} · ${point.shown}`));
+    chart.append(point.mark);
   }
+  line.setAttribute('d', path.join(' '));
   chart.addEventListener('click', event => {
     const mark = event.target.closest('[data-year]');
     if (mark) onPick(Number(mark.dataset.year));
   });
   frame.replaceChildren(chart);
-  return new Map([...chart.querySelectorAll('[data-year]')].map(mark => [Number(mark.dataset.year), mark]));
 }
 
 function evidenceAge(site, locale) {
@@ -582,10 +551,8 @@ function backtestPanel(ui, locale, fit, metric) {
   })));
   const comparison = table(tr('backtest'), [tr('model'), tr('mae'), tr('mape')]);
   for (const [key, errors] of [['model', fit.modelError], ['baseline', fit.baselineError]]) {
-    const row = comparison.body.insertRow();
-    row.insertCell().textContent = tr(key);
-    row.insertCell().textContent = metric === 'arable' ? `${number(errors.mae)} ${tr('percentagePoints')}` : number(errors.mae);
-    row.insertCell().textContent = percent.format(errors.mape);
+    const mae = metric === 'arable' ? `${number(errors.mae)} ${tr('percentagePoints')}` : number(errors.mae);
+    comparison.appendRow(tr(key), mae, percent.format(errors.mape));
   }
   result.append(comparison.wrapper);
   const verdict = backtestVerdict(fit);
@@ -594,13 +561,9 @@ function backtestPanel(ui, locale, fit, metric) {
   })));
   const audit = node('details');
   const heldout = table(tr('heldoutValues'), [tr('year'), tr('value'), tr('prediction'), tr('baseline')]);
-  for (const prediction of fit.predictions) {
-    const row = heldout.body.insertRow();
-    row.dataset.year = prediction.year;
-    row.insertCell().textContent = year(prediction.year);
-    for (const key of ['actual', 'model', 'baseline']) {
-      row.insertCell().textContent = publishedValue(locale, metric, prediction[key]);
-    }
+  for (const { year: date, actual, model, baseline } of fit.predictions) {
+    const values = [actual, model, baseline].map(value => publishedValue(locale, metric, value));
+    heldout.appendRow(year(date), ...values).dataset.year = date;
   }
   audit.append(node('summary', '', tr('heldoutValues')), heldout.wrapper);
   result.append(audit);
@@ -611,6 +574,7 @@ function mountWorkbench(root, ctx, ui, locale, catalog, evidence, provenance) {
   const { node, button, link, select, option, table } = ui;
   const { tr, area, collator, number, span, year } = locale;
   const { areas } = catalog;
+  const archiveEnd = Math.max(...Object.values(areas.WORLD.coverage).map(entry => entry[1]));
   const activeCountry = typeof ctx.country === 'object' ? ctx.country?.id : ctx.country;
   const requested = String(activeCountry ?? '').toUpperCase();
   const initial = Object.hasOwn(areas, requested) ? requested
@@ -709,7 +673,6 @@ function mountWorkbench(root, ctx, ui, locale, catalog, evidence, provenance) {
     const fullCoverage = areas[id].coverage?.[metric];
     const sourceKey = metric === 'cropland' && id.startsWith('HYDE_') ? 'croplandRegional' : metric;
     const source = provenance.sources[sourceKey];
-    seriesTitle.textContent = `${tr('series')} · ${area(areas[id])} · ${tr(metric)}`;
     const description = node('p', 'hl-note', tr(`${sourceKey}Note`));
     const attribution = buildSources(ui, locale, source, bibliography, id);
     if (!points.length) {
@@ -736,60 +699,56 @@ function mountWorkbench(root, ctx, ui, locale, catalog, evidence, provenance) {
     const frame = node('div', 'hl-chart');
     const legend = node('div', 'hl-legend');
     const yearField = select(tr('selectYear'), 'history-year');
-    for (const [date] of points) yearField.input.append(option(date, year(date)));
     const readout = node('p', 'hl-readout');
     readout.setAttribute('aria-live', 'polite');
     const inspector = node('div', 'hl-inspect');
     inspector.append(yearField.wrapper, readout);
     const grid = table(tr('series'), [tr('year'), tr('value'), tr('status'), tr('source')]);
-    const rangeStart = Math.max(ERA_START, limits[0]);
-    const rangeEnd = Math.min(Math.max(...Object.values(areas.WORLD.coverage).map(entry => entry[1])), limits[1]);
-    const rows = new Map();
-    const pointRows = pointGaps(points, rangeStart, rangeEnd);
-    for (const entry of pointRows) {
-      const row = grid.body.insertRow();
-      if (entry.missing) {
-        row.className = 'hl-missing-row';
-        row.insertCell().textContent = span(...entry.missing);
-        row.insertCell().textContent = '—';
-        row.insertCell().textContent = tr('missing');
-        row.insertCell().textContent = '—';
-        continue;
-      }
-      const { year: date, value } = entry;
+    let nextTime = calendarYear(Math.max(ERA_START, limits[0]));
+    let previousSource;
+    const appendGap = lastDate => {
+      grid.appendRow(span(sourceYear(nextTime), lastDate), '—', tr('missing'), '—').className = 'hl-missing-row';
+    };
+    const samples = points.map(([date, value]) => {
+      const time = calendarYear(date);
+      const source = pointSource(metric, id, date);
+      const join = time === nextTime && source === previousSource;
+      if (nextTime < time) appendGap(sourceYear(time - 1));
+      nextTime = time + 1;
+      previousSource = source;
+      const label = year(date);
+      const shown = publishedValue(locale, metric, value);
+      const pick = button(label, () => selectPoint(date), 'hl-text-button');
+      const row = grid.appendRow(pick, shown, tr(metadata.status), tr(source));
       row.dataset.year = date;
-      const pick = button(year(date), () => selectPoint(date), 'hl-text-button');
-      row.insertCell().append(pick);
-      row.insertCell().textContent = publishedValue(locale, metric, value);
-      row.insertCell().textContent = tr(metadata.status);
-      row.insertCell().textContent = tr(pointSource(metric, id, date));
-      rows.set(date, { row, pick, value });
-    }
+      yearField.input.append(option(date, label));
+      return { date, time, value, source, join, label, shown, row, pick };
+    });
+    const rangeEnd = Math.min(archiveEnd, limits[1]);
+    if (nextTime <= calendarYear(rangeEnd)) appendGap(rangeEnd);
     const backtest = node('section', 'hl-backtest');
     const heading = node('header', 'hl-section-header');
     heading.append(node('h4', '', tr('backtest')), cutoff.wrapper);
     const result = node('div');
     backtest.append(heading, result);
 
-    let chartMarks = new Map();
     let fit;
     let selected;
     function selectPoint(date, scroll = false) {
-      const previous = rows.get(selected);
-      previous?.row.classList.remove('hl-selected');
-      previous?.pick.setAttribute('aria-pressed', 'false');
-      chartMarks.get(selected)?.classList.remove('hl-selected');
-      const current = rows.get(date);
-      if (!current) return;
-      selected = date;
+      selected?.row.classList.remove('hl-selected');
+      selected?.pick.setAttribute('aria-pressed', 'false');
+      selected?.mark.classList.remove('hl-selected');
       yearField.input.value = date;
+      const current = samples[yearField.input.selectedIndex];
+      if (!current) return;
+      selected = current;
       current.row.classList.add('hl-selected');
       current.pick.setAttribute('aria-pressed', 'true');
-      chartMarks.get(date)?.classList.add('hl-selected');
-      const predicted = fit?.predictions?.find(entry => entry.year === date);
+      current.mark.classList.add('hl-selected');
+      const predicted = fit.predictions?.find(entry => entry.year === date);
       readout.textContent = tr('selectedPoint', {
-        year: year(date), value: publishedValue(locale, metric, current.value, true),
-        kind: tr(metadata.status), source: tr(pointSource(metric, id, date)),
+        year: current.label, value: publishedValue(locale, metric, current.value, true),
+        kind: tr(metadata.status), source: tr(current.source),
       }) + (predicted ? ` · ${tr('errorValues', {
         fit: publishedValue(locale, metric, predicted.model), flat: publishedValue(locale, metric, predicted.baseline),
       })}` : '');
@@ -801,16 +760,16 @@ function mountWorkbench(root, ctx, ui, locale, catalog, evidence, provenance) {
     function runTest() {
       fit = backtestHistory(points, Number(cutoff.input.value));
       result.replaceChildren(backtestPanel(ui, locale, fit, metric));
-      chartMarks = drawChart(frame, points, fit, metric, id, locale, date => selectPoint(date, true));
+      drawChart(frame, samples, fit, metric, locale, date => selectPoint(date, true));
       const keys = [[metadata.status, metadata.status]];
       if (fit.status === 'ok') keys.push(['prediction', 'fit'], ['baseline', 'baseline']);
       legend.replaceChildren(...keys.map(([key, shape]) => node('span', `hl-key hl-key-${shape}`, tr(key))));
-      selectPoint(selected ?? last, selected === undefined);
+      selectPoint(selected?.date ?? last, selected === undefined);
     }
 
     cutoff.input.addEventListener('change', runTest);
     yearField.input.addEventListener('change', () => selectPoint(Number(yearField.input.value), true));
-    const exporter = button(tr('exportSeries'), () => exportSeriesCsv(id, metric, points), 'hl-text-button');
+    const exporter = button(tr('exportSeries'), () => exportSeriesCsv(id, metric, samples), 'hl-text-button');
     exporter.dataset.export = 'series';
     seriesBody.replaceChildren(description, summary, exporter, frame, legend, node('p', 'hl-note', tr('noInterpolation')), inspector, grid.wrapper, backtest, attribution);
     if (points.some(([date]) => date === 0)) {
@@ -865,7 +824,7 @@ export async function renderHistory(host, ctx = {}) {
   const locale = localize(ctx);
   const { node, button } = ui;
   const { tr } = locale;
-  attachStyles(doc);
+  ensureStylesheet(doc, STYLE_URL);
   const root = node('section', 'history-lab');
   root.lang = locale.locale;
   const heading = node('header', 'hl-banner');

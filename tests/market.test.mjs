@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { indexMarketZip, parseMarketCsv, readMarketZipSecurity } from '../web/js/market-worker.js';
-import { marketCsv, marketRange, rowsInMarketRange } from '../web/js/markets.js';
+import { marketCsv, marketRange, marketRangeIndices, rowsInMarketRange } from '../web/js/markets.js';
 
 const header = '股票代码,股票名称,交易日期,开盘价,最高价,最低价,收盘价,前收盘价,成交量,成交额,流通市值,总市值';
 const sample = [
@@ -87,6 +87,50 @@ test('时间窗口以最后实际日期为准，并保留交易日间的空档',
   assert.deepEqual(lastMonth, { from: '2024-02-29', to: '2024-03-31' });
   assert.deepEqual(rowsInMarketRange(rows, lastMonth).map(row => row.date), rows.slice(1).map(row => row.date));
   assert.deepEqual(rowsInMarketRange(rows, marketRange(rows, null, '2024-03-05', '2024-03-30')), []);
+});
+
+test('有序日期的二分区间与线性过滤在重复日期及所有边界组合中一致', () => {
+  const days = ['2024-02-28', '2024-02-29', '2024-03-01', '2024-03-04', '2024-03-31'];
+  const bounds = ['', '2024-02-01', ...days, '2024-03-02', '2024-04-01'];
+  // Exhaust every subset and include zero, one or two records for each day.
+  for (let mask = 0; mask < 3 ** days.length; mask++) {
+    let value = mask;
+    const rows = [];
+    for (const date of days) {
+      const count = value % 3;
+      value = Math.floor(value / 3);
+      for (let i = 0; i < count; i++) rows.push({ date, sequence: i });
+    }
+    for (const from of bounds) for (const to of bounds) {
+      const range = { from, to };
+      const [start, end] = marketRangeIndices(rows, range);
+      assert.ok(0 <= start && start <= end && end <= rows.length);
+      assert.deepEqual(rows.slice(start, end), rowsInMarketRange(rows, range), JSON.stringify({ mask, range }));
+    }
+  }
+});
+
+test('实际公开行情日期有序，区间索引保留所有记录和 CSV 字节', async () => {
+  const folder = new URL('../web/data/markets/', import.meta.url);
+  const index = JSON.parse(await readFile(new URL('index.json', folder)));
+  const shards = new Map();
+  let checked = 0;
+  for (const symbol of index.symbols) {
+    if (!shards.has(symbol.shard)) shards.set(symbol.shard, JSON.parse(await readFile(new URL(symbol.shard, folder))));
+    const rows = shards.get(symbol.shard)[symbol.code].map(row => Object.fromEntries(index.fields.map((field, i) => [field, row[i]])));
+    assert.ok(rows.every((row, i) => i === 0 || rows[i - 1].date < row.date), `${symbol.code}: unordered dates`);
+    const dates = ['', rows[0].date, rows[Math.floor(rows.length / 2)].date, rows.at(-1).date, '1900-01-01', '9999-12-31'];
+    for (const from of dates) for (const to of dates) {
+      const range = { from, to };
+      const reference = rowsInMarketRange(rows, range);
+      const [start, end] = marketRangeIndices(rows, range);
+      const selected = rows.slice(start, end);
+      assert.deepEqual(selected, reference, `${symbol.code}: ${from}…${to}`);
+      assert.equal(marketCsv(symbol, selected, false), marketCsv(symbol, reference, false));
+      checked++;
+    }
+  }
+  assert.equal(checked, index.symbols.length * 36);
 });
 
 test('导出所选范围时保留空值、币种和授权，转义名称中的公式及引号', () => {

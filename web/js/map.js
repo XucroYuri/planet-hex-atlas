@@ -7,7 +7,14 @@ import { paintLand, cityGlyph, siteGlyph } from './civ-art.js';
 
 const GROUND = '#294f60';
 const GRID_LABEL = '#b7d2d3';
+const GRID_LENSES = ['gridPop', 'density', 'height'];
 const SITE_COLORS = ['#7bd4d7', '#f1ead4', '#eead69', '#e7a7a8'];
+const PLACE_MARGIN = 16;
+const PLACE_COLUMNS = 180; // 2° × 2° buckets.
+const placeBuckets = new WeakMap();
+const placeRow = (lat) => clamp(Math.floor((lat + 90) / 2), 0, 89);
+const placeColumn = (lon) => Math.floor((lon + 180) / 2);
+const bucketKey = (row, column) => row * PLACE_COLUMNS + (column % PLACE_COLUMNS + PLACE_COLUMNS) % PLACE_COLUMNS;
 const OCEANS = [['太平洋', 4, -147], ['太平洋', 8, 165], ['大西洋', 13, -43], ['印度洋', -25, 73], ['北冰洋', 76, -30], ['南大洋', -57, -55]]
   .map(([name, lat, lon]) => [msg(name), lat, lon]);
 
@@ -44,6 +51,36 @@ function hexPath(cell) {
 }
 
 function tileLevel(scale) { return scale > 31 ? 4 : scale > 8.8 ? 3 : 2; }
+
+export function placesInView(places, { projection, camera: { lat, lon, scale }, width, height }) {
+  if (projection !== 'flat' || scale < 32 || !places.length) return places;
+  // Keep an extra pixel around the exact inside() test to absorb rounding at bucket edges.
+  const horizontal = (width / 2 + PLACE_MARGIN + 1) / scale;
+  const vertical = (height / 2 + PLACE_MARGIN + 1) / scale;
+  if (horizontal > 45 || vertical > 45) return places;
+
+  let buckets = placeBuckets.get(places);
+  if (!buckets) {
+    buckets = new Map();
+    places.forEach((place, index) => {
+      const key = bucketKey(placeRow(place[4]), placeColumn(place[5]));
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(index);
+    });
+    placeBuckets.set(places, buckets);
+  }
+  const west = placeColumn(lon - horizontal), east = placeColumn(lon + horizontal);
+  const north = placeRow(lat + vertical);
+  const indices = [];
+  for (let row = placeRow(lat - vertical); row <= north; row++) {
+    for (let column = west; column <= east; column++) {
+      const bucket = buckets.get(bucketKey(row, column));
+      if (bucket) for (const index of bucket) indices.push(index);
+    }
+  }
+  // Preserve draw and hit-test priority wherever markers overlap.
+  return indices.sort((a, b) => a - b).map(index => places[index]);
+}
 
 export class AtlasMap {
   constructor(canvas, manifest, onChange, onSelect, onHover, onProblem) {
@@ -98,7 +135,7 @@ export class AtlasMap {
       this.failed.delete(key);
       this.data.set(key, tile);
       if (level === 2) this.globe.invalidate();
-      this.scheduleGridScale();
+      if (level === this.level || !this.data.has('2/world')) this.scheduleGridScale();
       this.repaint();
       return tile;
     }).catch(() => {
@@ -125,12 +162,13 @@ export class AtlasMap {
   setCities(cities) { this.cities = cities; this.repaint(); }
   setSites(sites) { this.sites = sites; this.repaint(); }
   setLens(lens, countryValues = new Map()) {
+    clearTimeout(this.scaleTimer);
     this.lens = lens;
     this.countryValues = countryValues;
     if (lens?.code) {
       const values = [...countryValues.values()];
       this.classifier = buildScale(values, lens, { preferJenks: true, sampleLimit: 500 });
-    } else if (['gridPop', 'density', 'height'].includes(lens?.id)) {
+    } else if (GRID_LENSES.includes(lens?.id)) {
       this.classifier = this.buildGridScale();
     } else {
       this.classifier = null;
@@ -154,26 +192,29 @@ export class AtlasMap {
     const stride = Math.max(1, Math.floor(cells.length / 12000));
     const values = [];
     for (let i = 0; i < cells.length; i += stride) {
-      const cell = cells[i];
-      if (this.lens.id === 'density' && cell.density === undefined) cell.density = cellValue(cell, this.lens);
-      const value = this.lens.id === 'density' ? cell.density : cellValue(cell, this.lens);
+      const value = cellValue(cells[i], this.lens);
       if (Number.isFinite(value)) values.push(value);
     }
     return buildScale(values, this.lens, { preferQuantile: true, sampleLimit: 900, zeroClass: ['gridPop', 'density'].includes(this.lens.id) });
   }
 
   scheduleGridScale() {
-    if (!this.lens || this.lens.code || !['gridPop', 'density', 'height'].includes(this.lens.id)) return;
+    if (!GRID_LENSES.includes(this.lens?.id)) return;
     clearTimeout(this.scaleTimer);
     this.scaleTimer = setTimeout(() => {
       const classifier = this.buildGridScale();
       if (!classifier || classifier.method === 'empty') return;
       this.classifier = classifier;
+      this.globe.invalidate();
       this.onScale?.(classifier);
       this.repaint();
     }, 280);
   }
-  setSelection(selected) { this.selected = selected; this.repaint(); }
+  setSelection(selected) {
+    this.pick = null;
+    this.selected = selected;
+    this.repaint();
+  }
   setOptions(options) { this.options = options; this.globe.invalidate(); this.repaint(); }
 
   measure() {
@@ -192,18 +233,26 @@ export class AtlasMap {
     this.repaint();
   }
 
-  world() {
-    this.camera = { lat: this.projection === 'globe' ? 21 : 2, lon: this.projection === 'globe' ? 66 : 5, scale: this.minScale || 1 };
+  world(projection = this.projection) {
+    this.flatReturnScale = null;
+    this.projection = projection;
+    this.camera = { lat: projection === 'globe' ? 21 : 2, lon: projection === 'globe' ? 66 : 5, scale: this.minScale || 1 };
     this.fitted = true;
     this.changed();
   }
 
   setProjection(mode) {
-    this.projection = mode === 'flat' ? 'flat' : 'globe';
-    this.world();
+    const projection = mode === 'flat' ? 'flat' : 'globe';
+    if (projection === this.projection) return;
+    const { lat, lon, scale } = this.camera;
+    // Keep the geographic anchor. The globe has a smaller usable zoom range.
+    const nextScale = projection === 'globe' ? Math.min(scale, (this.minScale || 1) * 2.1) : this.flatReturnScale ?? scale;
+    this.focus(lat, lon, nextScale, projection);
+    if (projection === 'globe') this.flatReturnScale = scale;
   }
 
   focus(lat, lon, scale = 38, mode = 'flat') {
+    this.flatReturnScale = null;
     this.projection = mode;
     this.camera = { lat: clamp(lat, -90, 90), lon: wrap(lon), scale: clamp(scale, this.minScale || 1, 290) };
     this.fitted = false;
@@ -244,6 +293,7 @@ export class AtlasMap {
   }
 
   changed() {
+    this.pick = null;
     this.repaint();
     this.onChange(this.camera, this.level);
   }
@@ -269,6 +319,18 @@ export class AtlasMap {
     return [...list];
   }
 
+  setTileLevel(level) {
+    if (this.level === level) return false;
+    clearTimeout(this.scaleTimer);
+    this.level = level;
+    if (GRID_LENSES.includes(this.lens?.id)) {
+      this.classifier = this.buildGridScale();
+      this.globe.invalidate();
+      this.onScale?.(this.classifier);
+    }
+    return true;
+  }
+
   currentTiles(bounds) {
     const requested = tileLevel(this.camera.scale);
     if (requested > 2 && !this.detailsReady && !this.detailRequested && this.onDetailNeeded) {
@@ -281,11 +343,7 @@ export class AtlasMap {
     }
     const ready = names.every((name) => this.data.has(`${requested}/${name}`));
     const level = ready ? requested : 2;
-    if (this.level !== level) {
-      this.level = level;
-      if (this.lens && !this.lens.code) { this.classifier = this.buildGridScale(); this.onScale?.(this.classifier); }
-      this.onChange(this.camera, level);
-    }
+    if (this.setTileLevel(level)) this.onChange(this.camera, level);
     return (ready ? names : ['world']).map((name) => this.data.get(`${level}/${name}`)).filter(Boolean);
   }
 
@@ -326,7 +384,7 @@ export class AtlasMap {
     const { ctx, camera: c, width, height, dpr } = this;
     if (this.projection === 'globe') {
       if (!this.data.has('2/world')) void this.getTile(2, 'world');
-      this.level = 2;
+      this.setTileLevel(2);
       this.globe.draw(this);
       this.onChange(c, 2);
       return;
@@ -397,8 +455,7 @@ export class AtlasMap {
         let color = null;
         if (lens.id === 'biome') color = cell.land > .05 ? this.manifest.biomes[cell.biome]?.[1] : null;
         else {
-          if (lens.id === 'density' && cell.density === undefined) cell.density = cellValue(cell, lens);
-          const value = lens.id === 'density' ? cell.density : cellValue(cell, lens);
+          const value = cellValue(cell, lens);
           if (Number.isFinite(value) && this.classifier) color = this.classifier.colorOf(value);
         }
         if (color) {
@@ -466,7 +523,7 @@ export class AtlasMap {
     }
   }
 
-  inside(x, y, margin = 16) {
+  inside(x, y, margin = PLACE_MARGIN) {
     return x > -margin && x < this.width + margin && y > -margin && y < this.height + margin;
   }
 
@@ -511,7 +568,7 @@ export class AtlasMap {
     const pop = (item) => item[6];
     const cityHit = (item, x, y, radius) => ({ x, y, radius, type: 'city', item });
     const coordinatesOf = (item) => this.screen(item[4], item[5]);
-    for (const city of this.cities) {
+    for (const city of placesInView(this.cities, this)) {
       if (pop(city) < cityMinimum) break;
       const [x, y] = coordinatesOf(city);
       if (!this.inside(x, y)) continue;
@@ -567,7 +624,7 @@ export class AtlasMap {
 
   drawSites(occupied, coordinatesOf) {
     const { ctx, camera: { scale }, options } = this;
-    for (const site of this.sites) {
+    for (const site of placesInView(this.sites, this)) {
       const [, type, , , , , size] = site;
       if (!options.sites.has(type)) continue;
       if (type === 0 && scale < 10 && size > 3 || type === 1 && scale < 12 && !size || type === 2 && size < (scale < 8 ? 3200 : scale < 25 ? 750 : scale < 70 ? 75 : 0)) continue;

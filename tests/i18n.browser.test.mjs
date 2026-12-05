@@ -94,16 +94,16 @@ export async function exerciseLocalizedPage([tag, expected, deep, checkLayout = 
   equals('#inspector .section-tag > span', cityProfile);
   await wait('#inspector .districts');
   check(find('#inspector .section-tag code').textContent === 'GEO 1850147', 'GeoNames ID changed');
-  check([...document.querySelectorAll('#inspector dt')].some(term => term.textContent === ports), 'Facility count label was not localized');
+  check([...document.querySelectorAll('#inspector .stat-label')].some(term => term.textContent === ports), 'Facility count label was not localized');
   click('[data-action=fine-cell]');
-  await waitFor(() => [...document.querySelectorAll('#inspector dd')].some(value => /^[0-9a-f]{15}$/.test(value.textContent)), 'H3 cell profile');
+  await waitFor(() => [...document.querySelectorAll('#inspector .row-value')].some(value => /^[0-9a-f]{15}$/.test(value.textContent)), 'H3 cell profile');
 
   click('#launch-search');
   change(searchInput, 'Taj Mahal', 'input');
   await wait('[data-action=search-heritage]');
   click('[data-action=search-heritage]');
   check(find('#inspector a[href*="/en/list/"]'), 'Heritage listing link was lost');
-  check([...document.querySelectorAll('#inspector dd')].some(value => value.textContent === year(1983)), 'Heritage inscription year was not localized');
+  check([...document.querySelectorAll('#inspector .stat-value')].some(value => value.textContent === year(1983)), 'Heritage inscription year was not localized');
   click('#show-sources');
   equals('#overlay-title', sources);
   check(document.querySelectorAll('#overlay-body article').length === 11, 'Source attribution articles are incomplete');
@@ -234,6 +234,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
               if (url.origin !== origin || request.method() !== 'GET') {
                 errors.push(`Unexpected request to ${url.origin}`);
                 await route.abort();
+                return;
+              }
+              if (url.pathname === '/release.json') {
+                await route.fulfill({ status: 404 });
                 return;
               }
               const file = fileURLToPath(new URL(url.pathname.slice(1) || 'index.html', web));

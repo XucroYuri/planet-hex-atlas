@@ -1,9 +1,9 @@
 import { AtlasMap } from './map.js';
-import { LANDING_CITIES, LOCAL_LENSES, SITES, TERRAIN, TILE_KM, clamp, coordinates, esc, format, formatDistance, load, localizeMetric } from './data.js';
+import { LANDING_CITIES, LOCAL_LENSES, SITES, TERRAIN, TILE_KM, clamp, coordinates, downloadBlob, esc, format, formatDistance, load, localizeMetric } from './data.js';
 import { formatCount, formatPercent, formatYear, getLocale, htmlText, localizePage, msg, saveLocalePreference, yearLabel, t, loadLocalePack } from './i18n.js';
 import { createObservationStore } from './observation-store.js';
 import { researchModes } from './research.js';
-import { cityName, citySearchNames, continentName, countryName, countrySearchNames, regionName, searchKey, siteName } from './i18n-places.js';
+import { cityName, citySearchNames, continentName, countryName, countrySearchNames, createPlaceSearch, regionName, searchKey, siteName } from './i18n-places.js';
 import { renderAdvisors, renderInspector, renderSources } from './inspector.js';
 
 const $ = (id) => document.getElementById(id);
@@ -13,7 +13,6 @@ const state = {
   selection: null,
   options: { grid: true, labels: true, art: true, sites: new Set() },
   cities: [],
-  observations: {},
   level: 2,
 };
 const dialog = $('overlay');
@@ -32,6 +31,7 @@ let searchPlaces;
 let focusBeforeDialog;
 let focusRequest = 0;
 let yearRequest = 0;
+let failedYear;
 let detailPromise;
 let cityPromise;
 let observations;
@@ -48,8 +48,13 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
 }
 
+function annualStatus() {
+  if (observations.ready(state.year)) return '';
+  return msg(failedYear === state.year ? '加载失败' : '观测数据加载中');
+}
+
 function render() {
-  renderInspector($('inspector'), { ...state, atlas, byId, value, missingNotes: state.missingNotes });
+  renderInspector($('inspector'), { ...state, atlas, byId, value, annualStatus: annualStatus() });
 }
 
 function changeLens(lens) {
@@ -59,9 +64,13 @@ function changeLens(lens) {
   if (lens.code && observations.ready(state.year)) for (const country of atlas.countries) values.set(country.id, value(country.id, lens.id, state.year));
   const classifier = map.setLens(lens, values);
   if (lens.code && !map.detailsReady) void loadDetails().catch(() => {});
-  renderLegend(classifier, lens, values);
+  renderLegend(classifier, lens);
   for (const button of $('lens-panel').querySelectorAll('[data-lens]')) button.setAttribute('aria-pressed', String(button.dataset.lens === lens.id));
-  $('time-note').textContent = lens.code ? msg('着色按同一观测年份')
+  const status = annualStatus();
+  $('year-status').classList.toggle('year-unavailable', Boolean(status));
+  $('retry-year').hidden = !status || failedYear !== state.year;
+  $('export-map').disabled = Boolean(lens.code && status);
+  $('time-note').textContent = status ? `${formatYear(state.year)} · ${status}` : lens.code ? msg('着色按同一观测年份')
     : msg('格网人口固定为 {year} 年估算', { year: formatYear(atlas.gridYear) });
   render();
 }
@@ -81,7 +90,7 @@ const METHOD_LABELS = {
 };
 const methodLabel = (method) => { const [zh, en] = METHOD_LABELS[method] || METHOD_LABELS.equal; return t(zh, en); };
 
-function renderLegend(classifier, lens, countryValues) {
+function renderLegend(classifier, lens) {
   const { year, options } = state;
   const legend = $('legend');
   if (lens.id === 'terrain' || lens.id === 'biome') {
@@ -95,7 +104,8 @@ function renderLegend(classifier, lens, countryValues) {
   }
   const suffix = lens.code ? ` · ${formatYear(year)}` : ['gridPop', 'density'].includes(lens.id) ? ` · ${formatYear(atlas.gridYear)}` : '';
   if (!classifier || classifier.method === 'empty') {
-    legend.innerHTML = `<div class="legend-title">${esc(lens.name + suffix)}</div><div class="legend-sub"><span>${htmlText('当前视图无可用数据')}</span></div>`;
+    const description = (lens.code && annualStatus()) || msg('当前视图无可用数据');
+    legend.innerHTML = `<div class="legend-title">${esc(lens.name + suffix)}</div><div class="legend-sub"><span>${esc(description)}</span></div>`;
     return;
   }
   const unit = lens.unit;
@@ -107,7 +117,6 @@ function renderLegend(classifier, lens, countryValues) {
   const joinRange = (a, b) => (signed
     ? htmlText('{a} 至 {b}', { a: label(a), b: label(b) })
     : `${esc(label(a))}–${esc(label(b))}`);
-  const measured = lens.code ? [...countryValues.values()].filter(Number.isFinite).length : classifier.total;
   const visible = classifier.entries;
   const zeroClass = classifier.entries[0]?.zero === true;
   const maxShare = Math.max(...visible.map((entry) => entry.count), 1);
@@ -125,7 +134,7 @@ function renderLegend(classifier, lens, countryValues) {
     <div class="legend-method">${htmlText('{method} · {n} 级', { method: methodLabel(classifier.method), n: formatCount(classifier.entries.length) })}${classifier.transform === 'log' ? ' · ' + htmlText('对数轴') : ''}</div>
     <ul class="legend-classes">${classes}${missing ? `<li class="legend-class legend-missing"><i></i><span class="legend-range">${htmlText('缺失 {n}', { n: formatCount(missing) })}</span><span class="legend-share" aria-hidden="true"></span></li>` : ''}</ul>
     ${lens.code ? `<div class="legend-sub"><span>${htmlText('{count}/{total} 地域有数据', {
-      count: formatCount(measured), total: formatCount(atlas.countries.length),
+      count: formatCount(classifier.total), total: formatCount(atlas.countries.length),
     })}</span><span>${htmlText('2–98% 截尾分级')}</span></div>` : `<div class="legend-sub"><span>${htmlText('按当前视图抽样标定')}</span><span>${htmlText('2–98% 截尾分级')}</span></div>`}`;
 }
 
@@ -137,12 +146,12 @@ async function changeYear(year) {
   $('year-label').textContent = formatYear(chosen);
   $('year').setAttribute('aria-valuetext', yearLabel(chosen));
   if (!observations.ready(chosen)) {
+    failedYear = undefined;
     changeLens(state.lens);
-    $('time-note').textContent = t('观测数据加载中','Loading observations');
     await observations.ensureYear(chosen).catch(() => {
       if (request === yearRequest) {
+        failedYear = chosen;
         setPlaying(false);
-        notify(t('年度数据加载失败，点击年份可重试。','The selected year could not be loaded. Select it again to retry.'));
       }
     });
   }
@@ -181,7 +190,7 @@ async function loadSites() {
 function loadCities() {
   if (!cityPromise) {
     cityPromise = load('cities.json').then((cities) => {
-      state.cities = cities; searchPlaces = null; map.setCities(cities); return cities;
+      state.cities = cities; map.setCities(cities); return cities;
     }).catch((error) => { cityPromise = null; throw error; });
   }
   return cityPromise;
@@ -207,15 +216,15 @@ function loadHeritage() {
   return heritagePromise;
 }
 
-function setSelection(selection, scroll = false) {
+function setSelection(selection) {
   state.selection = selection;
   map.setSelection(selection);
   render();
   if (selection?.type === 'cell' && !map.detailsReady) void loadDetails().catch(() => {});
   if (selection?.type === 'city') void loadSites();
-  if (scroll && window.matchMedia('(max-width:700px)').matches) {
-    $('inspector').scrollIntoView({ block: 'start', behavior: 'instant' });
-  }
+  const profile = $('view-selection');
+  profile.hidden = !selection;
+  if (selection) profile.textContent = msg('打开{name}档案', { name: $('inspector').querySelector('h1').textContent });
 }
 
 function chooseCountry(id, center = true) {
@@ -341,7 +350,7 @@ function insertStandards(host, official) {
     <h3>${htmlText('标准地图对照（仅本机）')}</h3>
     <p class="method">${htmlText('图片仅在本机预览，不上传、不保存。请以自然资源部标准地图服务发布的图幅与审图号为准。')}</p>
     <div class="standard-compare" data-standard-compare>
-      <label class="panel-action file-label">${htmlText('选择标准地图图片')}<input type="file" name="standard-map-image" accept="image/*" hidden></label>
+      <label class="panel-action file-label">${htmlText('选择标准地图图片')}<input type="file" name="standard-map-image" accept="image/*"></label>
       <label class="approval-field">${htmlText('审图号')}<input name="approval-number" maxlength="40" placeholder="GS(2024)1234" autocomplete="off"></label>
       <figure hidden><img alt="${htmlText('所选标准地图局部预览')}"><figcaption data-caption></figcaption></figure>
     </div>
@@ -371,10 +380,11 @@ function insertStandards(host, official) {
   const compareCaption = compare.querySelector('[data-caption]');
   const approval = compare.querySelector('[name=approval-number]');
   let compareUrl = null;
+  dialogRequest.signal.addEventListener('abort', () => { if (compareUrl) URL.revokeObjectURL(compareUrl); }, { once: true });
   const caption = () => {
     const code = approval.value.trim();
     compareCaption.textContent = code
-      ? htmlText('审图号：{code} · 仅本机预览', { code })
+      ? msg('审图号：{code} · 仅本机预览', { code })
       : msg('未填写审图号 · 仅本机预览');
   };
   compareFile.addEventListener('change', () => {
@@ -436,14 +446,22 @@ async function openDialog(mode) {
   dialog.dataset.mode = mode;
   const body = document.createElement('div');
   dialogBody.replaceChildren(body);
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    dialog.inert = false;
+    dialog.showModal();
+  } else $('close-overlay').focus({ preventScroll: true });
+  dialog.scrollTop = 0;
   if (mode === 'search') { insertSearch(body); void loadCities().then(() => body.querySelector('input')?.dispatchEvent(new Event('input'))).catch(() => notify(t('城市目录加载失败','City index unavailable'))); return; }
   if (mode === 'sources') { renderSources(body, atlas); return; }
   if (mode === 'standards') { insertStandards(body, state.chinaOfficial); return; }
   if (mode === 'feedback') { insertFeedback(body); return; }
   body.textContent = msg('正在载入…');
   if (['explorer', 'scenario', 'council', 'advisors'].includes(mode)) {
-    try { await observations.ensureHistory(); }
+    const needsYear = !observations.ready(state.year);
+    try {
+      await observations.ensureHistory();
+      if (needsYear) changeLens(state.lens);
+    }
     catch { if (body.isConnected) body.textContent = msg('模块未能载入。关闭弹窗后重试。'); return; }
     if (current.signal.aborted || !body.isConnected) return;
   }
@@ -497,47 +515,42 @@ async function openDialog(mode) {
   }
 }
 
-function matchSearch(query) {
-  if (!query) return LANDING_CITIES.map((id) => state.cities.find((city) => city[0] === id)).filter(Boolean)
-    .map((city) => ({ name: cityName(city), hint: msg('城市'), type: 'city', id: city[0] }));
-  searchPlaces ??= [
+function buildSearch(cities, heritage) {
+  const entries = [
     ...atlas.countries.map((country) => ({
       names: countrySearchNames(country), name: countryName(country), type: 'country', id: country.id,
       hint: `${msg('地区')} · ${continentName(country.continent)}`, weight: 4,
     })),
-    ...state.cities.map((city) => ({
+    ...cities.map((city) => ({
       names: citySearchNames(city), name: cityName(city), type: 'city', id: city[0],
       hint: `${msg('城市')} · ${countryName(byId.get(city[3])) || regionName(city[8]) || city[1]}`,
       weight: Math.min(3, Math.log10(Math.max(1, city[6])) / 3),
     })),
-  ];
-  const candidates = [];
-  function add({ names, name, type, id, hint, weight }) {
-    let best = -1;
-    for (const text of names) {
-      if (text === query) best = Math.max(best, 30);
-      else if (text.startsWith(query)) best = Math.max(best, 15);
-      else if (text.includes(query)) best = Math.max(best, 3);
-    }
-    if (best !== -1) candidates.push({ name, type, id, hint, score: best + weight });
-  }
-  for (const place of searchPlaces) add(place);
-  for (const lens of lenses) {
-    add({
+    ...lenses.map((lens) => ({
       names: [lens.name, lens.id].map(searchKey).filter(Boolean), name: lens.name, type: 'lens', id: lens.id,
       hint: `${msg(lens.code ? '指标' : '图层')} · ${lens.group}`, weight: 2,
-    });
-  }
+    })),
+  ];
   const found = new Set();
-  for (const site of state.heritage || []) {
+  for (const site of heritage || []) {
     if (found.has(site[9])) continue;
     found.add(site[9]);
-    add({
+    entries.push({
       names: [site[2], site[8]].map(searchKey), name: siteName(site), type: 'heritage', id: site[0],
       hint: `${SITES[3]} · ${msg(site[7])}`, weight: 1,
     });
   }
-  return candidates.sort((a, b) => b.score - a.score).slice(0, 14);
+  return { cities, heritage, match: createPlaceSearch(entries) };
+}
+
+function matchSearch(query) {
+  const { cities, heritage } = state;
+  if (!query) return LANDING_CITIES.map((id) => cities.find((city) => city[0] === id)).filter(Boolean)
+    .map((city) => ({ name: cityName(city), hint: msg('城市'), type: 'city', id: city[0] }));
+  if (!searchPlaces || searchPlaces.cities !== cities || searchPlaces.heritage !== heritage) {
+    searchPlaces = buildSearch(cities, heritage);
+  }
+  return searchPlaces.match(query);
 }
 
 function insertSearch(host) {
@@ -580,22 +593,31 @@ function mapLink() {
 
 async function share() {
   const url = mapLink();
+  const prior = dialogRequest;
   try { await navigator.clipboard.writeText(url); notify(msg('当前地图链接已复制')); }
   catch {
+    if (dialog.open || dialogRequest !== prior) return;
+    prior?.abort();
+    dialogRequest = new AbortController();
     focusBeforeDialog = document.activeElement;
     $('overlay-title').textContent = msg('分享当前地图');
     dialog.dataset.mode = 'search';
     dialogBody.innerHTML = `<label class="search-field"><input dir="ltr" readonly aria-label="${htmlText('当前地图链接')}"></label>`;
     const input = dialogBody.querySelector('input');
     input.value = url;
+    dialog.inert = false;
     dialog.showModal();
     input.focus();
     input.select();
   }
 }
 
+function openLinkedMode(mode) {
+  if (['explorer', 'scenario', 'council', 'sources', 'advisors', ...researchModes].includes(mode)) return openDialog(mode);
+}
+
 async function restoreLink() {
-  if (!location.hash) return;
+  if (!location.hash) return openLinkedMode(new URLSearchParams(location.search).get('mode'));
   const args = new URLSearchParams(location.hash.slice(1));
   const lens = lenses.find((item) => item.id === args.get('lens'));
   const year = readNumber(args.get('year'));
@@ -626,11 +648,14 @@ async function restoreLink() {
     const item = sites.find((site) => site[0] === parts.join(',') && String(site[1]) === type);
     if (item) setSelection({ type: 'site', item });
   }
-  const mode = args.get('mode');
-  if (['explorer', 'scenario', 'council', 'sources', 'advisors', ...researchModes].includes(mode)) await openDialog(mode);
+  await openLinkedMode(args.get('mode'));
 }
 
 function bind() {
+  $('view-selection').onclick = () => {
+    $('inspector').focus({ preventScroll: true });
+    $('inspector').scrollIntoView({ block: 'start', behavior: 'instant' });
+  };
   $('lens-button').onclick = () => showLenses($('lens-panel').hidden, true);
   $('lens-panel').addEventListener('click', (event) => {
     const id = event.target.closest('[data-lens]')?.dataset.lens;
@@ -653,17 +678,22 @@ function bind() {
   });
   $('year').addEventListener('input', (event) => { setPlaying(false); changeYear(+event.target.value); });
   $('year-jump').addEventListener('change', (event) => {
-    const value = Number(event.target.value);
+    const value = event.target.valueAsNumber;
+    if (!Number.isFinite(value)) return;
     setPlaying(false);
-    void changeYear(Number.isFinite(value) ? Math.round(value) : state.year);
+    void changeYear(Math.round(value));
     event.target.value = '';
   });
+  $('retry-year').onclick = () => {
+    $('year').focus({ preventScroll: true });
+    void changeYear(state.year);
+  };
   $('play-years').onclick = () => setPlaying(!interval);
   $('launch-search').onclick = () => void openDialog('search');
   $('show-sources').onclick = () => void openDialog('sources');
   $('zoom-in').onclick = () => map.zoom(1.65);
   $('zoom-out').onclick = () => map.zoom(1 / 1.65);
-  $('world-view').onclick = () => { map.setProjection('globe'); setSelection(null); };
+  $('world-view').onclick = () => { map.world('globe'); setSelection(null); };
   $('projection').onclick = () => map.setProjection(map.projection === 'globe' ? 'flat' : 'globe');
   $('share').onclick = () => void share();
   $('export-map').onclick = () => exportMap();
@@ -683,15 +713,11 @@ function bind() {
     ctx.textBaseline = 'middle';
     ctx.font = `600 ${Math.round(13 * scale)}px "PingFang SC", "Noto Sans SC", sans-serif`;
     const caption = `${state.lens.name} · ${formatYear(state.year)} · 寰宇图志 · earth.xuyu.net`;
+    const filename = `orbis-map-${state.year}-${state.lens.id}.png`;
     ctx.fillText(caption, Math.round(14 * scale), output.height - bar / 2);
     output.toBlob((blob) => {
       if (!blob) { notify(msg('导出失败，请重试。')); return; }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `orbis-map-${state.year}-${state.lens.id}.png`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlob(blob, filename);
       notify(msg('已导出当前地图图像。'));
     }, 'image/png');
   }
@@ -700,10 +726,17 @@ function bind() {
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
-    dialogRequest?.abort();
+    dialog.inert = true;
+    const closedRequest = dialogRequest;
+    closedRequest?.abort();
     changeTabs('map');
-    dialogBody.replaceChildren();
     if (focusBeforeDialog?.isConnected) focusBeforeDialog.focus({ preventScroll: true });
+    const clearing = () => {
+      if (!dialog.open && dialogRequest === closedRequest) dialogBody.replaceChildren();
+    };
+    const transitions = dialog.getAnimations?.() ?? [];
+    if (transitions.length) void Promise.allSettled(transitions.map(transition => transition.finished)).then(clearing);
+    else clearing();
   });
   document.querySelector('.views').addEventListener('click', (event) => {
     const mode = event.target.closest('[data-view]')?.dataset.view;
@@ -727,7 +760,6 @@ function bind() {
     }
     else if (name === 'fine-cell') void chooseCell(...value.split(',').map(Number));
     else if (name === 'show-sites') { state.options.sites = new Set([0,1,2,3]); syncOptions(); }
-    else if (name === 'lens') { changeLens(lenses.find((entry) => entry.id === value)); dialog.close(); }
     else if (Object.hasOwn(modeTitles, name)) void openDialog(name);
     if (name.startsWith('search-')) dialog.close();
   };
@@ -736,6 +768,7 @@ function bind() {
 }
 
 async function init() {
+  $('workspace').dataset.boot = 'started';
   await loadLocalePack();
   localizePage(document);
   for (const mark of $('timeline-marks').children) mark.textContent = formatYear(Number(mark.textContent));
@@ -748,10 +781,11 @@ async function init() {
     lenses = [...LOCAL_LENSES, ...atlas.metrics];
     state.year = atlas.year;
     observations = createObservationStore(load, atlas.years[0], atlas.years.at(-1));
-    map = new AtlasMap(canvas, atlas, summarizeMap, (result) => { focusRequest++; setSelection(result, true); }, showHover, notify);
+    map = new AtlasMap(canvas, atlas, summarizeMap, (result) => { focusRequest++; setSelection(result); }, showHover, notify);
     map.onDetailNeeded = loadDetails;
-    map.onScale = (classifier) => renderLegend(classifier, state.lens, new Map());
+    map.onScale = (classifier) => renderLegend(classifier, state.lens);
     renderLenses();
+    const initialCities = state.cities;
     bind();
     const [official, missingNotes] = await Promise.all([load('china-official.json'), load('missing-notes.json')]);
     state.chinaOfficial = official;
@@ -760,14 +794,16 @@ async function init() {
     // larger overview (cities, coastlines, water) arrives after first paint.
     await changeYear(atlas.year);
     const overview = await load('overview.json');
-    state.cities = overview.cities;
-    map.setGeography(overview.outlines, overview.water);
-    map.setCities(overview.cities);
+    if (state.cities === initialCities) {
+      state.cities = overview.cities;
+      map.setCities(state.cities);
+    }
+    if (!map.detailsReady) map.setGeography(overview.outlines, overview.water);
     await restoreLink();
     window.addEventListener('hashchange', () => {
       setSelection(null);
       if (location.hash) void restoreLink();
-      else { map.setProjection('globe'); changeYear(atlas.year); }
+      else { map.world('globe'); changeYear(atlas.year); }
     });
     $('map-status').hidden = true;
     $('workspace').dataset.ready = 'true';

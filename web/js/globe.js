@@ -1,3 +1,4 @@
+import { wrap } from './data.js';
 import { createSphereGPU } from './sphere-gpu.js';
 // Orthographic overview. The texture is painted by the same cartographic layers as the flat map.
 const RAD = Math.PI / 180;
@@ -27,7 +28,10 @@ export class Globe {
 
   project(map, lat, lon) {
     const { x, y, radius } = this.geometry(map);
-    const phi = map.camera.lat * RAD, beta = lat * RAD, lambda = (lon - map.camera.lon) * RAD;
+    const phi = map.camera.lat * RAD, beta = lat * RAD;
+    const delta = lon - map.camera.lon;
+    // Reduce each angle before subtracting to retain small offsets across many turns.
+    const lambda = (Math.abs(delta) > 360 ? lon % 360 - map.camera.lon % 360 : delta) * RAD;
     const sin = Math.sin(beta), cos = Math.cos(beta), depth = cos * Math.cos(lambda);
     if (sin * Math.sin(phi) + depth * Math.cos(phi) < .015) return [Infinity, Infinity];
     return [x + radius * cos * Math.sin(lambda), y - radius * (sin * Math.cos(phi) - depth * Math.sin(phi))];
@@ -35,12 +39,23 @@ export class Globe {
 
   inverse(map, x, y) {
     const g = this.geometry(map);
+    const { lat: cameraLat, lon: cameraLon } = map.camera;
     const a = (x - g.x) / g.radius, b = (g.y - y) / g.radius;
-    const radial = 1 - a * a - b * b;
-    if (radial < 0) return [NaN, NaN];
-    const z = Math.sqrt(radial), phi = map.camera.lat * RAD;
-    return [Math.asin(Math.max(-1, Math.min(1, b * Math.cos(phi) + z * Math.sin(phi)))) * DEG,
-      ((map.camera.lon + Math.atan2(a, z * Math.cos(phi) - b * Math.sin(phi)) * DEG + 540) % 360) - 180];
+    const depthSquared = 1 - a * a - b * b;
+    if (!Number.isFinite(depthSquared) || !Number.isFinite(cameraLon)) return [NaN, NaN];
+    if (depthSquared < 0) {
+      // Rounding a rim point to screen coordinates introduces error proportional to center / radius.
+      const rimError = Number.EPSILON * (4 + 2 * (g.x + g.y) / g.radius);
+      if (depthSquared < -rimError) return [NaN, NaN];
+    }
+    const z = Math.sqrt(Math.max(0, depthSquared)), phi = cameraLat * RAD;
+    const sin = Math.sin(phi), cos = Math.cos(phi);
+    const meridian = z * cos - b * sin;
+    // The horizontal components retain latitude information when sin(latitude) rounds to ±1.
+    const horizontal = Math.sqrt(a * a + meridian * meridian);
+    const lat = Math.atan2(b * cos + z * sin, horizontal) * DEG;
+    const lon = wrap(cameraLon % 360 + Math.atan2(a, meridian) * DEG);
+    return [lat, lon];
   }
 
   texture(map) {
@@ -140,10 +155,13 @@ export class Globe {
   }
 
   shadeSphere(diameter, lat, lon) {
-    if (this.raster.width !== diameter || this.raster.height !== diameter) {
+    if (!this.image || this.raster.width !== diameter || this.raster.height !== diameter) {
       this.raster.width = diameter; this.raster.height = diameter;
       const { data } = this.image = this.raster.getContext('2d').createImageData(diameter, diameter);
       this.normals = [];
+      this.samples = null;
+      this.previousLatitude = undefined;
+      this.latitudeWasSteady = false;
       const radius = diameter / 2;
       for (let row = 0; row < diameter; row++) {
         const b = (radius - row - .5) / radius;
@@ -161,22 +179,55 @@ export class Globe {
         this.normals.push({ b, start, end, z, light });
       }
     }
+    // Longitude only shifts the sampled column. Build the table on the third
+    // frame at one latitude so brief diagonal pauses stay on the direct path.
+    const steady = this.previousLatitude === lat;
+    const cached = this.samples && this.samples.latitude === lat;
+    const recording = !cached && steady && this.latitudeWasSteady;
+    this.latitudeWasSteady = steady;
+    if (recording) {
+      this.samples ??= { rows: this.normals.map(({ z }) => ({
+        azimuth: new Float64Array(z.length), rowIndex: new Uint16Array(z.length),
+      })) };
+      this.samples.latitude = lat;
+    }
+    this.previousLatitude = lat;
+    const samples = cached || recording ? this.samples.rows : null;
     const pixels = this.image.data, texture = this.pixels;
-    const phi = lat * RAD, sin = Math.sin(phi), cos = Math.cos(phi), half = diameter/2;
-    for (let row=0; row<diameter; row++) {
+    const phi = lat * RAD, sin = Math.sin(phi), cos = Math.cos(phi), half = diameter / 2;
+    const longitude = lon / 360 + .5;
+    const canonical = lon >= -180 && lon <= 180;
+    for (let row = 0; row < diameter; row++) {
       const { b, start, end, z, light } = this.normals[row];
-      for (let col=start; col<end; col++) {
-        const i=col-start, depth=z[i], a=(col+.5-half)/half;
-        const u = (W + (lon/360 + .5 + Math.atan2(a, depth*cos-b*sin)/(2*Math.PI))*W) % W;
-        const v = Math.min(H-1, Math.max(0, Math.floor((.5-Math.asin(Math.min(1,Math.max(-1,b*cos+depth*sin)))/Math.PI)*H)));
-        const src = 4 * (v*W + Math.floor(u));
-        const target = 4 * (row*diameter+col);
-        const rim = Math.max(0, .18-depth) * 42;
-        pixels[target] = texture[src]*light[i] + rim;
-        pixels[target+1] = texture[src+1]*light[i] + rim*1.5;
-        pixels[target+2] = texture[src+2]*light[i] + rim*1.8;
+      const sample = samples?.[row];
+      const surfaceOffset = row * diameter;
+      for (let col = start; col < end; col++) {
+        const i = col - start, depth = z[i];
+        let azimuth, v;
+        if (cached) {
+          azimuth = sample.azimuth[i];
+          v = sample.rowIndex[i];
+        } else {
+          const a = (col + .5 - half) / half;
+          azimuth = Math.atan2(a, depth * cos - b * sin) / (2 * Math.PI);
+          const latitude = Math.asin(Math.min(1, Math.max(-1, b * cos + depth * sin)));
+          v = Math.min(H - 1, Math.max(0, Math.floor((.5 - latitude / Math.PI) * H)));
+          if (sample) {
+            sample.azimuth[i] = azimuth;
+            sample.rowIndex[i] = v;
+          }
+        }
+        const column = W + (longitude + azimuth) * W;
+        // With canonical longitude the nonnegative column wraps by masking (W is 2¹¹).
+        const u = canonical ? column & (W - 1) : Math.floor(column % W);
+        const src = 4 * (v * W + u);
+        const target = 4 * (surfaceOffset + col);
+        const rim = Math.max(0, .18 - depth) * 42;
+        pixels[target] = texture[src] * light[i] + rim;
+        pixels[target + 1] = texture[src + 1] * light[i] + rim * 1.5;
+        pixels[target + 2] = texture[src + 2] * light[i] + rim * 1.8;
       }
     }
-    this.raster.getContext('2d').putImageData(this.image,0,0);
+    this.raster.getContext('2d').putImageData(this.image, 0, 0);
   }
 }
