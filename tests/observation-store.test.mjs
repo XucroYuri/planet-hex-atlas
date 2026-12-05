@@ -211,6 +211,27 @@ test('out-of-order annual loads retain the eight most recently demanded availabl
   }
 });
 
+test('a look-ahead read never evicts the year the map shows next', async () => {
+  const { store, reads, take } = scheduledStore(2000, 2011);
+  async function load(year) {
+    const read = store.ensureYear(year);
+    await nextTurn();
+    take(annualPath(year)).resolve({ year, regions: { WLD: { pop: year } } });
+    await read;
+  }
+  await load(2000);
+  // The profile shows 2000 without asking the store again for each other year.
+  assert.equal(store.value('WLD', 'pop', 2000), 2000);
+  for (let year = 2001; year <= 2007; year++) await load(year);
+  const ahead = store.ensureYear(2008);
+  await nextTurn();
+  take(annualPath(2008)).resolve({ year: 2008, regions: { WLD: { pop: 2008 } } });
+  await ahead;
+  assert.equal(store.value('WLD', 'pop', 2000), 2000, 'look-ahead evicted the displayed year');
+  assert.equal(store.ready(2001), false, 'the oldest demand should be evicted instead');
+  assert.equal(reads.length, 9);
+});
+
 test('every published map year agrees with the full panel for every catalog region and indicator', async () => {
   const load = async path => JSON.parse(await readFile(new URL(`../web/data/${path}`, import.meta.url), 'utf8'));
   const { years, countries, metrics } = await load('atlas.json');

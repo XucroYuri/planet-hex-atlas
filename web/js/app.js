@@ -23,7 +23,7 @@ let atlas;
 let map;
 let byId;
 let lenses;
-let interval;
+let playback = null;
 let toastTimer;
 let feedbackRevision = 0;
 let latestMapAction;
@@ -96,25 +96,31 @@ function render() {
 }
 
 function changeLens(lens, annualChanged = false) {
-  const previous = state.lens;
+  const previous = map.lens;
   if (lens === previous && !annualChanged) return;
   state.lens = lens;
-  $('lens-label').textContent = lens.name;
-  const values = new Map();
-  if (lens.code && observations.ready(state.year)) for (const country of atlas.countries) values.set(country.id, value(country.id, lens.id, state.year));
-  const classifier = map.setLens(lens, values);
-  if (lens.code && !map.detailsReady) void loadDetails().catch(() => {});
-  renderLegend(classifier, lens);
-  for (const button of $('lens-panel').querySelectorAll('[data-lens]')) button.setAttribute('aria-pressed', String(button.dataset.lens === lens.id));
+  if (lens !== previous) {
+    $('lens-label').textContent = lens.name;
+    for (const button of $('lens-panel').querySelectorAll('[data-lens]')) button.setAttribute('aria-pressed', String(button.dataset.lens === lens.id));
+  }
+  // Terrain, biomes and grid measurements are independent of the observation year.
+  if (lens !== previous || lens.code) {
+    const values = new Map();
+    if (lens.code && observations.ready(state.year)) for (const country of atlas.countries) values.set(country.id, value(country.id, lens.id, state.year));
+    const classifier = map.setLens(lens, values);
+    if (lens.code && !map.detailsReady) void loadDetails().catch(() => {});
+    renderLegend(classifier, lens);
+  }
   const status = annualStatus();
   $('year-status').classList.toggle('year-unavailable', Boolean(status));
   $('retry-year').hidden = !status || failedYear !== state.year;
   $('export-map').disabled = Boolean(lens.code && status);
-  $('time-note').textContent = status ? `${formatYear(state.year)} · ${status}` : lens.code ? msg('着色按同一观测年份')
+  const note = status ? `${formatYear(state.year)} · ${status}` : lens.code ? msg('着色按同一观测年份')
     : msg('格网人口固定为 {year} 年估算', { year: formatYear(atlas.gridYear) });
+  if ($('time-note').textContent !== note) $('time-note').textContent = note;
   // Only a country shows the selected metric. Both world and country show annual data.
   const countryProfile = state.selection?.type === 'country';
-  if ((annualChanged && (!state.selection || countryProfile)) || (countryProfile && (previous.code || lens.code))) render();
+  if ((annualChanged && (!state.selection || countryProfile)) || (countryProfile && (previous?.code || lens.code))) render();
 }
 
 const METHOD_LABELS = {
@@ -180,24 +186,30 @@ function renderLegend(classifier, lens) {
     })}</span><span>${htmlText('2–98% 截尾分级')}</span></div>` : `<div class="legend-sub"><span>${htmlText('按当前视图抽样标定')}</span><span>${htmlText('2–98% 截尾分级')}</span></div>`}`;
 }
 
-async function changeYear(year) {
+const readYear = year => observations.ensureYear(year).then(() => true, () => false);
+
+async function changeYear(year, pending) {
   const chosen = clamp(year, atlas.years[0], atlas.years.at(-1));
   const request = ++yearRequest;
   state.year = chosen;
   $('year').value = chosen;
-  $('year-label').textContent = formatYear(chosen);
+  const yearText = formatYear(chosen);
+  if ($('year-label').textContent !== yearText) $('year-label').textContent = yearText;
   $('year').setAttribute('aria-valuetext', yearLabel(chosen));
   if (!observations.ready(chosen)) {
     failedYear = undefined;
     changeLens(state.lens, true);
-    await observations.ensureYear(chosen).catch(() => {
-      if (request === yearRequest) {
-        failedYear = chosen;
-        setPlaying(false);
-      }
-    });
+    updatePlayButton();
+    const loaded = await (pending ?? readYear(chosen));
+    if (!loaded && request === yearRequest && !observations.ready(chosen)) {
+      failedYear = chosen;
+      setPlaying(false);
+    }
   }
-  if (request === yearRequest) changeLens(state.lens, true);
+  if (request === yearRequest) {
+    changeLens(state.lens, true);
+    updatePlayButton();
+  }
 }
 
 function summarizeMap(camera, level) {
@@ -362,20 +374,49 @@ function syncOptions() {
   if (state.options.sites.size) void loadSites();
 }
 
-function setPlaying(playing) {
-  clearInterval(interval);
-  interval = null;
+function updatePlayButton() {
   const button = $('play-years');
-  const label = msg(playing ? '暂停历史年份' : '播放历史年份');
-  button.setAttribute('aria-label', label);
-  button.title = label;
-  button.firstElementChild.textContent = playing ? 'Ⅱ' : '▶';
-  if (!playing) return;
-  if (state.year >= atlas.years.at(-1)) changeYear(atlas.years[0]);
-  interval = setInterval(() => {
-    changeYear(state.year + 1);
-    if (state.year === atlas.years.at(-1)) setPlaying(false);
-  }, 540);
+  const replay = !playback && state.year === atlas.years.at(-1) && observations.ready(state.year);
+  let label = msg(playback ? '暂停历史年份' : '播放历史年份');
+  if (replay) label += ` · ${formatYear(atlas.years[0])}–${formatYear(state.year)}`;
+  const icon = playback ? 'Ⅱ' : replay ? '↻' : '▶';
+  if (button.title !== label) {
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+  if (button.firstElementChild.textContent !== icon) button.firstElementChild.textContent = icon;
+}
+
+function setPlaying(playing) {
+  if (Boolean(playback) === playing) return;
+  if (playback) clearTimeout(playback.timer);
+  const run = playback = playing ? {} : null;
+  // The year output remains live during playback. Avoid queuing an entire profile for each frame.
+  $('inspector').setAttribute('aria-live', playing ? 'off' : 'polite');
+  updatePlayButton();
+  if (!run) return;
+  const last = atlas.years.at(-1);
+  function scheduleNext() {
+    if (playback !== run) return;
+    if (state.year === last) { setPlaying(false); return; }
+    const next = state.year + 1;
+    // Read one frame ahead while the current year is visible. An error belongs to its own year.
+    const pending = readYear(next);
+    run.timer = setTimeout(async () => {
+      if (playback !== run) return;
+      await changeYear(next, pending);
+      scheduleNext();
+    }, 540);
+  }
+  const start = () => {
+    if (playback !== run) return;
+    if (state.year === last) void changeYear(atlas.years[0]).then(scheduleNext);
+    else scheduleNext();
+  };
+  if (!observations.ready(state.year)) void changeYear(state.year).then(() => {
+    if (playback === run) start();
+  });
+  else start();
 }
 
 function changeTabs(mode) {
@@ -769,6 +810,7 @@ function bind() {
   const interruptNavigation = () => { navigationRevision++; mapInputRevision++; };
   map.onInput = interruptNavigation;
   window.addEventListener('hashchange', () => {
+    setPlaying(false);
     setSelection(null);
     if (location.hash) void restoreLink();
     else { map.world('globe'); void changeYear(atlas.year); }
@@ -807,6 +849,8 @@ function bind() {
     if (event.key === '/' && !dialog.open && !event.target.closest('input,select,textarea,[contenteditable]')) { event.preventDefault(); void openDialog('search'); }
   });
   $('year').addEventListener('input', (event) => { interruptNavigation(); setPlaying(false); changeYear(+event.target.value); });
+  $('year-jump').addEventListener('focus', () => setPlaying(false));
+  $('year-jump').addEventListener('input', interruptNavigation);
   $('year-jump').addEventListener('change', (event) => {
     const value = event.target.valueAsNumber;
     if (!Number.isFinite(value)) return;
@@ -819,7 +863,9 @@ function bind() {
     $('year').focus({ preventScroll: true });
     void changeYear(state.year);
   };
-  $('play-years').onclick = () => setPlaying(!interval);
+  $('play-years').onclick = () => setPlaying(!playback);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) setPlaying(false); });
+  window.addEventListener('pagehide', () => setPlaying(false));
   $('launch-search').onclick = () => void openDialog('search');
   $('show-sources').onclick = () => void openDialog('sources');
   $('zoom-in').onclick = () => map.zoom(1.65);
