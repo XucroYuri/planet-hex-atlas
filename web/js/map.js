@@ -684,7 +684,7 @@ export class AtlasMap {
     if (hit) {
       const item = hit.item;
       const city = hit.type === 'city';
-      this.onHover(x, y, city ? cityName(item) : siteName(item), city ? format(item[6], '人', true) : coordinates(item[4], item[5]));
+      this.onHover(x, y, city ? cityName(item) : siteName(item), city ? format(item[6], '人', true) : coordinates(item[4], item[5]), item);
       return;
     }
     const [lat, lon] = this.geo(x, y);
@@ -693,7 +693,7 @@ export class AtlasMap {
     const country = this.manifest.countries[cell.region - 1];
     this.onHover(x, y, countryName(country) || msg(cell.land ? '陆地' : '海洋'), msg('{distance} 边长 · {coordinates}', {
       distance: formatDistance(TILE_KM[this.level]), coordinates: coordinates(lat, lon),
-    }));
+    }), cell.id);
   }
 
   attachInput() {

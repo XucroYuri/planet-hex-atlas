@@ -98,8 +98,9 @@
         <button class="map-button icon-button" id="share" aria-label="复制当前地图链接" title="复制当前地图链接" data-i18n-attrs="aria-label title"><span aria-hidden="true">↗</span></button>
         <button class="map-button icon-button" id="export-map" aria-label="导出当前地图图像" title="导出当前地图图像" data-i18n-attrs="aria-label title"><span aria-hidden="true">⇩</span></button>
       </div>
-      <div id="map-toast" class="map-toast" role="status" hidden></div>
-      <div id="map-tooltip" class="map-tooltip" hidden></div>
+      <div id="map-feedback" class="visually-hidden" role="status"></div>
+      <div id="map-toast" class="map-toast" aria-hidden="true"></div>
+      <div id="map-tooltip" class="map-tooltip" hidden><strong dir="auto"></strong><span></span></div>
       <div class="map-foot">
         <div class="legend" id="legend" aria-label="地图图例" data-i18n-attrs="aria-label"></div>
         <div class="location" aria-label="地图中心和格网尺度" data-i18n-attrs="aria-label">

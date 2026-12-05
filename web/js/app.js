@@ -25,6 +25,8 @@ let byId;
 let lenses;
 let interval;
 let toastTimer;
+let feedbackRevision = 0;
+let latestMapAction;
 let sitePromise;
 let heritagePromise;
 let searchPlaces;
@@ -40,12 +42,18 @@ let dialogRequest;
 const value = (id, metric, year) => observations?.value(id, metric, year) ?? null;
 const itemCountry = () => state.selection?.country || byId.get(state.selection?.item?.[3]) || null;
 
-function notify(message) {
+function notify(message, revision = ++feedbackRevision) {
+  if (revision !== feedbackRevision) return;
   const toast = $('map-toast');
-  toast.textContent = message;
-  toast.hidden = false;
+  const status = $('map-feedback');
+  if (toast.textContent !== message) toast.textContent = message;
+  if (status.textContent !== message) status.textContent = message;
+  toast.setAttribute('data-visible', '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
+  toastTimer = setTimeout(() => {
+    toast.removeAttribute('data-visible');
+    status.textContent = '';
+  }, 4200);
 }
 
 function annualStatus() {
@@ -297,13 +305,20 @@ async function chooseCell(lat, lon, precise = true) {
   if (result && request === navigationRevision) setSelection(result);
 }
 
-function showHover(x, y, label, description) {
+let hoverTarget;
+let hoverDismissed = false;
+
+function showHover(x, y, label, description, target) {
   const tip = $('map-tooltip');
-  tip.hidden = !label;
-  if (!label) return;
-  tip.style.left = `${clamp(x + 12, 8, Math.max(8, map.width - 225))}px`;
-  tip.style.top = `${clamp(y + 12, 8, Math.max(8, map.height - 60))}px`;
-  tip.innerHTML = `<strong dir="auto">${esc(label)}</strong><span>${esc(description)}</span>`;
+  if (target !== hoverTarget) hoverDismissed = false;
+  hoverTarget = target;
+  tip.hidden = !label || hoverDismissed;
+  if (tip.hidden) return;
+  const left = clamp(x + 12, 8, Math.max(8, map.width - 225));
+  const top = clamp(y + 12, 8, Math.max(8, map.height - 60));
+  tip.style.transform = `translate(${left}px, ${top}px)`;
+  if (tip.firstElementChild.textContent !== label) tip.firstElementChild.textContent = label;
+  if (tip.lastElementChild.textContent !== description) tip.lastElementChild.textContent = description;
 }
 
 function renderLenses() {
@@ -597,7 +612,7 @@ function matchSearch(query) {
 }
 
 function insertSearch(host) {
-  host.innerHTML = `<label class="search-field"><span class="magnifier" aria-hidden="true"></span><input dir="auto" autocomplete="off" placeholder="${htmlText('输入城市、地区、遗产、指标或代码')}" aria-label="${htmlText('搜索城市或地区')}"></label><div class="search-results" aria-live="polite"></div>`;
+  host.innerHTML = `<label class="search-field"><span class="magnifier" aria-hidden="true"></span><input dir="auto" autocomplete="off" placeholder="${htmlText('输入城市、地区、遗产、指标或代码')}" aria-label="${htmlText('搜索城市或地区')}"></label><div class="search-issues"><span role="status"></span><button type="button" class="text-button" hidden>${htmlText('重试')}</button></div><div class="search-results" aria-live="polite"></div>`;
   const input = host.querySelector('input');
   const results = host.querySelector('.search-results');
   function refresh() {
@@ -615,9 +630,30 @@ function insertSearch(host) {
   });
   refresh();
   const current = () => input.isConnected && dialog.open && dialog.dataset.mode === 'search';
-  const update = () => { if (current()) refresh(); };
-  void loadCities().then(update).catch(() => { if (current()) notify(t('城市目录加载失败','City index unavailable')); });
-  void loadHeritage().then(update).catch(() => { if (current()) notify(msg('遗产名录暂未载入')); });
+  const status = host.querySelector('.search-issues [role=status]');
+  const retry = host.querySelector('.search-issues button');
+  const failures = new Map();
+  async function readDirectory(load, message) {
+    try {
+      await load();
+      if (current()) refresh();
+    } catch {
+      if (!current()) return;
+      failures.set(load, message);
+      status.textContent = [...failures.values()].join(' · ');
+      retry.hidden = false;
+    }
+  }
+  retry.onclick = () => {
+    input.focus({ preventScroll: true });
+    const pending = [...failures];
+    failures.clear();
+    status.textContent = '';
+    retry.hidden = true;
+    for (const [load, message] of pending) void readDirectory(load, message);
+  };
+  void readDirectory(loadCities, t('城市目录加载失败','City index unavailable'));
+  void readDirectory(loadHeritage, msg('遗产名录暂未载入'));
   input.focus();
 }
 
@@ -642,10 +678,15 @@ function mapLink() {
 
 async function share() {
   const url = mapLink();
+  const revision = latestMapAction = ++feedbackRevision;
   const prior = dialogRequest;
-  try { await navigator.clipboard.writeText(url); notify(msg('当前地图链接已复制')); }
-  catch {
-    if (dialog.open || dialogRequest !== prior) return;
+  const position = navigationRevision;
+  const trigger = document.activeElement;
+  try {
+    await navigator.clipboard.writeText(url);
+    if (!dialog.open && dialogRequest === prior) notify(msg('当前地图链接已复制'), revision);
+  } catch {
+    if (revision !== latestMapAction || dialog.open || dialogRequest !== prior || navigationRevision !== position || document.activeElement !== trigger) return;
     prior?.abort();
     dialogRequest = new AbortController();
     focusBeforeDialog = document.activeElement;
@@ -745,7 +786,13 @@ function bind() {
     if (!event.target.closest('.map-tools') && !$('lens-panel').hidden) showLenses(false);
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('lens-panel').hidden) showLenses(false, true);
+    if (event.key === 'Escape' && !dialog.open) {
+      if (!$('lens-panel').hidden) showLenses(false, true);
+      else if (!$('map-tooltip').hidden) {
+        hoverDismissed = true;
+        $('map-tooltip').hidden = true;
+      }
+    }
     if (event.key === '/' && !dialog.open && !event.target.closest('input,select,textarea,[contenteditable]')) { event.preventDefault(); void openDialog('search'); }
   });
   $('year').addEventListener('input', (event) => { interruptNavigation(); setPlaying(false); changeYear(+event.target.value); });
@@ -771,12 +818,13 @@ function bind() {
   $('share').onclick = () => void share();
   $('export-map').onclick = () => exportMap();
   function exportMap() {
-    if (!canvas.width || !canvas.height) { notify(msg('地图尚未就绪，请稍后再试。')); return; }
+    const revision = latestMapAction = ++feedbackRevision;
+    if (!canvas.width || !canvas.height) { notify(msg('地图尚未就绪，请稍后再试。'), revision); return; }
     const output = document.createElement('canvas');
     output.width = canvas.width;
     output.height = canvas.height;
     const ctx = output.getContext('2d');
-    if (!ctx) { notify(msg('导出失败，请重试。')); return; }
+    if (!ctx) { notify(msg('导出失败，请重试。'), revision); return; }
     ctx.drawImage(canvas, 0, 0);
     const scale = canvas.width / (canvas.clientWidth || canvas.width);
     const bar = Math.max(28, Math.round(36 * scale));
@@ -789,9 +837,9 @@ function bind() {
     const filename = `orbis-map-${state.year}-${state.lens.id}.png`;
     ctx.fillText(caption, Math.round(14 * scale), output.height - bar / 2);
     output.toBlob((blob) => {
-      if (!blob) { notify(msg('导出失败，请重试。')); return; }
+      if (!blob) { notify(msg('导出失败，请重试。'), revision); return; }
       downloadBlob(blob, filename);
-      notify(msg('已导出当前地图图像。'));
+      notify(msg('已导出当前地图图像。'), revision);
     }, 'image/png');
   }
 
