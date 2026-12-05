@@ -10,6 +10,8 @@ function serviceWorker(storageError) {
   const events = new Map();
   const entries = new Map();
   const network = new Map();
+  const httpCache = new Map();
+  const localReads = [];
   const calls = [];
   const key = request => {
     const url = new URL(typeof request === 'string' ? request : request.url, origin);
@@ -33,8 +35,13 @@ function serviceWorker(storageError) {
       if (storageError === 'open') throw new Error('unavailable');
       return cache;
     } },
-    fetch: async request => {
+    fetch: async (request, options) => {
       const path = key(request);
+      if (options?.cache === 'only-if-cached') {
+        assert.equal(options.mode, 'same-origin');
+        localReads.push(path);
+        return httpCache.get(path)?.clone() ?? new Response(null, { status: 504 });
+      }
       calls.push(path);
       const response = network.get(path);
       if (!response) throw new Error('offline');
@@ -42,7 +49,13 @@ function serviceWorker(storageError) {
     },
     URL,
   });
-  return { entries, network, calls, get(path, mode = 'cors', method = 'GET') {
+  return { entries, network, calls, httpCache, localReads,
+    seed(base, assets, path = '/?lang=en') {
+      let task;
+      events.get('message')({ data: { type: 'first-visit', base, assets: assets.map(name => new URL(name, origin).href) },
+        source: { type: 'window', url: new URL(path, origin).href }, waitUntil: promise => { task = promise; } });
+      return task;
+    }, get(path, mode = 'cors', method = 'GET') {
     let result;
     events.get('fetch')({ request: { method, mode, url: new URL(path, origin).href }, respondWith: value => { result = value; } });
     return result;
@@ -115,6 +128,61 @@ test('all online root shortcuts refresh a single offline shell without aliasing 
       worker.network.clear();
       assert.equal(await (await worker.get(first, 'navigate')).text(), 'v1');
     }
+  }
+});
+
+test('first visits copy only locally available release assets and never displace a controlled root', async () => {
+  const base = '/r/1234567890abcdef/';
+  const names = ['app.js', 'atlas.json', 'map.bin'].map(name => base + name);
+  const first = '/.orbis-first-shell';
+  const page = `<!doctype html><head><base href="${base}"></head>`;
+  for (let missing = -1; missing < names.length; missing++) {
+    for (const reverse of [false, true]) for (const newerRoot of [false, true]) {
+      const worker = serviceWorker();
+      worker.httpCache.set('/?lang=en', new Response(page, {headers: {'Content-Type': 'text/html'}}));
+      names.forEach((name, i) => { if (i !== missing) worker.httpCache.set(name, data(i)); });
+      if (newerRoot) worker.entries.set('/', shell());
+      const assets = reverse ? [...names].reverse() : names;
+      await worker.seed(base, assets);
+      assert.deepEqual(worker.calls, []);
+      assert.equal(worker.entries.has(first), missing === -1);
+      if (missing === -1 || newerRoot) {
+        const restored = await worker.get('/?mode=sources', 'navigate');
+        assert.equal(await restored.text(), newerRoot ? '<!doctype html>atlas' : page);
+      }
+      if (missing !== -1) worker.httpCache.set(names[missing], data(missing));
+      const copied = names.filter(name => worker.entries.has(name));
+      worker.localReads.length = 0;
+      await worker.seed(base, assets);
+      assert.deepEqual(worker.localReads, ['/?lang=en', ...assets.filter(name => !copied.includes(name))]);
+      for (const [i, name] of names.entries()) assert.deepEqual(await worker.entries.get(name).json(), {tag: i});
+    }
+  }
+  for (const firstBase of [base, '/r/fedcba0987654321/']) {
+    const worker = serviceWorker();
+    const otherBase = firstBase === base ? '/r/fedcba0987654321/' : base;
+    const visits = [firstBase, otherBase].map((version, i) => {
+      const path = `/?tab=${i}`;
+      worker.httpCache.set(path, new Response(`<base href="${version}">`, {headers: {'Content-Type': 'text/html'}}));
+      worker.httpCache.set(version + 'app.js', data(i));
+      return worker.seed(version, [version + 'app.js'], path);
+    });
+    const reopening = worker.get('/?mode=sources', 'navigate');
+    await Promise.all(visits);
+    assert.equal(await (await reopening).text(), `<base href="${firstBase}">`);
+    assert.equal(worker.entries.has(otherBase + 'app.js'), true);
+    worker.network.set('/', shell());
+    await worker.get('/', 'navigate');
+    worker.network.clear();
+    await worker.seed(firstBase, [firstBase + 'app.js'], '/?tab=0');
+    assert.equal(await (await worker.get('/?lang=de', 'navigate')).text(), '<!doctype html>atlas');
+  }
+  for (const response of [shell(), data('wrong mime'), new Response(null, {status: 503})]) {
+    const worker = serviceWorker();
+    worker.httpCache.set('/?lang=en', response);
+    await worker.seed(base, names);
+    assert.equal(worker.entries.size, 0);
+    assert.deepEqual(worker.localReads, ['/?lang=en']);
   }
 });
 

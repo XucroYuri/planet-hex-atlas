@@ -26,6 +26,7 @@ jobs:
         run: |
           release_dir=$(python3 pipeline/package_site.py --releases "$RUNNER_TEMP/atlas-releases")
           uv run --no-project tests/run_browser_checks.py "$release_dir"
+          uv run --no-project tests/first-visit-offline.browser.py "$release_dir"
   pipeline:
     runs-on: ubuntu-latest
     steps:
