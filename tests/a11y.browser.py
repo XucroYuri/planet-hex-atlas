@@ -43,6 +43,33 @@ def fresh_axe(page):
     page.add_script_tag(path=str(AXE))
 
 
+def check_profile_lists(page):
+    result = page.evaluate('''async () => {
+      const {renderInspector} = await import(new URL('js/inspector.js', document.baseURI));
+      const read = name => fetch(new URL(`data/${name}.json`, document.baseURI)).then(r => r.json());
+      const [atlas, chinaOfficial] = await Promise.all([read('atlas'), read('china-official')]);
+      const byId = new Map(atlas.countries.map(c => [c.id, c]));
+      const samples = document.createElement('section');
+      for (const id of [null, 'CHN', 'USA']) for (const year of [1960, 2023, 2025]) {
+        for (const [number, annualStatus] of [[null, ''], [0, ''], [42, ''], [null, 'Loading'], [null, 'Failed']]) {
+          const profile = document.createElement('section');
+          renderInspector(profile, {atlas, chinaOfficial, byId, year, cities: [],
+            selection: id && {type:'country', country:byId.get(id)}, annualStatus,
+            lens:{id:'pop', code:'population', name:'Population', unit:''}, value:() => number});
+          if (!profile.querySelector('.atlas-stats')?.textContent.trim()) throw Error(`Empty profile for ${id}, ${year}`);
+          samples.append(profile);
+        }
+      }
+      document.body.append(samples);
+      try {
+        const report = await axe.run(samples, {runOnly: ['definition-list', 'dlitem']});
+        return {states: samples.childElementCount, violations: report.violations.map(v => [v.id, v.nodes[0].html])};
+      } finally { samples.remove(); }
+    }''')
+    assert not result['violations'], result
+    print(f"{result['states']} generated annual profile states passed definition-list semantics.")
+
+
 def close_dialog(page):
     page.keyboard.press('Escape')
     expect(page.locator('#overlay')).not_to_be_visible(timeout=10000)
@@ -57,6 +84,7 @@ def main(url, color_scheme='light'):
 
         ready(page, url)
         fresh_axe(page)
+        check_profile_lists(page)
         page.locator('#show-sources').click()
         page.wait_for_timeout(700)
         audit(page, 'sources dialog')

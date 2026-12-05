@@ -8,7 +8,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-async function fetchCached(request, { immutable = false, useShell = false }) {
+async function fetchCached(request, { immutable = false, useShell = false, rootNavigation = false }) {
   // Cache Storage may be unavailable or full even when the network works.
   const cache = await caches.open(CACHE).catch(() => null);
   const match = url => cache?.match(url).catch(() => undefined);
@@ -18,11 +18,17 @@ async function fetchCached(request, { immutable = false, useShell = false }) {
   }
   try {
     const response = await fetch(request);
-    if (response.ok) await cache?.put(request, response.clone()).catch(() => {});
+    // The static root serves one shell. Language, year and shortcuts are interpreted by the app.
+    const html = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'text/html';
+    if (response.ok && (!rootNavigation || html && !response.redirected)) {
+      await cache?.put(rootNavigation ? '/' : request, response.clone()).catch(() => {});
+    }
     return response;
   } catch (error) {
     if (!immutable) {
-      const fallback = await match(request) ?? (useShell ? await match('/') : undefined);
+      // Prefer the latest shared root shell to older query-specific entries from previous workers.
+      const fallback = rootNavigation ? await match('/') ?? await match(request)
+        : await match(request) ?? (useShell ? await match('/') : undefined);
       if (fallback) return fallback;
     }
     throw error;
@@ -41,6 +47,6 @@ self.addEventListener('fetch', (event) => {
   }
   const releaseManifest = url.pathname === '/release.json';
   if (request.mode === 'navigate' || releaseManifest) {
-    event.respondWith(fetchCached(request, { useShell: !releaseManifest }));
+    event.respondWith(fetchCached(request, { useShell: !releaseManifest, rootNavigation: url.pathname === '/' }));
   }
 });

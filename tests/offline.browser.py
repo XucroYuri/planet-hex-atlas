@@ -20,7 +20,7 @@ def main(url):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
 
-        page.goto(url, wait_until='networkidle', timeout=60000)
+        page.goto(url + '?lang=en', wait_until='networkidle', timeout=60000)
         ready(page)
         page.evaluate('navigator.serviceWorker.ready')
         page.wait_for_function('navigator.serviceWorker.controller !== null', timeout=30000)
@@ -41,6 +41,17 @@ def main(url):
           } catch (error) { return error.name; }
         }''')
         assert missing == 'TypeError', missing
+        # A different shortcut still boots the cached app, keeping its own URL and state.
+        shortcut = url + '?lang=en&mode=sources'
+        page.close()
+        reopened = context.new_page()
+        reopened.on('pageerror', lambda error: errors.append(str(error)))
+        reopened.goto(shortcut, wait_until='domcontentloaded', timeout=20000)
+        ready(reopened)
+        assert reopened.url == shortcut
+        expect(reopened.locator('html')).to_have_attribute('lang', 'en')
+        expect(reopened.locator('#overlay-title')).to_have_text('Data sources and methods')
+        expect(reopened.locator('#overlay .source-grid article').first).to_be_visible()
         context.set_offline(False)
         assert not errors, errors[:3]
         browser.close()
