@@ -281,3 +281,40 @@ test('the release a saved first-visit shell points to is never pruned', async ()
     [1, 2, 10].map(id => releaseFile(id)).sort());
   assert.ok(worker.entries.has(FIRST_SHELL));
 });
+
+test('only a direct same-origin release manifest may decide which releases are deleted', async () => {
+  const make = () => {
+    const worker = serviceWorker();
+    for (const id of [1, 2, 9]) worker.entries.set(releaseFile(id), data(String(id)));
+    return worker;
+  };
+  const manifest = fields => ({
+    ...fields, ok: true, clone() { return this; },
+    json: async () => ({ snapshot: digest(1), previous: digest(2) }),
+  });
+  const redirect = manifest({ redirected: true, type: 'basic', url: `${origin}/release.json` });
+  const crossOrigin = manifest({ redirected: false, type: 'cors', url: `${origin}/release.json` });
+  const foreign = manifest({ redirected: false, type: 'basic', url: 'https://elsewhere.test/release.json' });
+  for (const manifest of [redirect, crossOrigin, foreign]) {
+    const worker = make();
+    worker.network.set('/release.json', manifest);
+    await worker.activate();
+    assert.deepEqual([...worker.entries.keys()].sort(), [1, 2, 9].map(id => releaseFile(id)).sort(),
+      `deleted from a ${manifest.redirected ? 'redirected' : manifest.type} manifest`);
+  }
+});
+
+test('cleanup waits for a first-visit save that is still committing its shell', async () => {
+  const worker = serviceWorker();
+  worker.entries.set(releaseFile(10), data('10'));
+  worker.entries.set(releaseFile(9), data('9'));
+  worker.network.set('/release.json', published(1, 2));
+  worker.httpCache.set('/?lang=en', new Response(
+    `<!doctype html><base href="/r/${digest(10)}/">`, { headers: { 'Content-Type': 'text/html' } }));
+  for (const name of ['style.css']) worker.httpCache.set(`/r/${digest(10)}/${name}`, data(name));
+  const saving = worker.seed(`/r/${digest(10)}/`, [releaseFile(10, 'style.css')]);
+  await worker.activate();
+  await saving;
+  assert.ok(worker.entries.has(releaseFile(10)), 'the saved shell lost the release it points to');
+  assert.ok(!worker.entries.has(releaseFile(9)), 'obsolete release survived');
+});

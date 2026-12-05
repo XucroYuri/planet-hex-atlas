@@ -10,12 +10,17 @@ const RELEASE = /^\/r\/([0-9a-f]{16})\//;
 // Content-addressed releases never change, but old ones accumulate storage. Keep exactly the
 // releases the server still publishes, plus any release a first-visit shell depends on.
 async function pruneReleases() {
+  // A first-visit save in flight may still publish the shell this cleanup has to protect.
+  await firstVisits;
   const cache = await caches.open(CACHE).catch(() => null);
   if (!cache?.keys) return;
   let published;
   try {
     const response = await fetch('/release.json', { cache: 'no-store' });
-    if (!response.ok) return;
+    // Only a direct same-origin document may decide which releases are deleted.
+    if (!response.ok || response.redirected) return;
+    if (response.type && !['basic', 'default'].includes(response.type)) return;
+    if (response.url && new URL(response.url).origin !== self.location.origin) return;
     const { snapshot, previous } = await response.json();
     if (typeof snapshot !== 'string' || !RELEASE.test(`/r/${snapshot}/`)) return;
     // The first deploy of a project has no previous release; otherwise both entries must be plausible.
@@ -23,10 +28,11 @@ async function pruneReleases() {
     published = new Set(previous == null ? [snapshot] : [snapshot, previous]);
   } catch { return; }
   const first = await cache.match(FIRST_SHELL).catch(() => undefined);
-  if (first) {
-    const base = (await first.text()).match(/<base href="\/r\/([0-9a-f]{16})\/">/)?.[1];
+  try {
+    const base = first && (await first.text()).match(/<base href="\/r\/([0-9a-f]{16})\/">/)?.[1];
     if (base) published.add(base);
-  }
+  } catch {}
+
   const keys = await cache.keys().catch(() => []);
   for (const request of keys) {
     const release = RELEASE.exec(new URL(request.url).pathname);
