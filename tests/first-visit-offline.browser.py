@@ -101,8 +101,8 @@ class StaticRelease(SimpleHTTPRequestHandler):
 
 
 @contextmanager
-def serve(root):
-    with ThreadingHTTPServer(('127.0.0.1', 0), partial(StaticRelease, directory=root)) as server:
+def serve(root, handler=StaticRelease):
+    with ThreadingHTTPServer(('127.0.0.1', 0), partial(handler, directory=root)) as server:
         server.cache_rules = {}
         for line in (root / '_headers').read_text(encoding='utf-8').splitlines():
             if line.startswith('/'):
@@ -315,6 +315,63 @@ def check_late_tiles(browser, root):
         print(f'{len(tiles)} delayed fine tiles survived handoff with one origin request each.')
 
 
+def check_language_handoff(browser, root):
+    installing, allow_install, deferred, allow_app = (Event() for _ in range(4))
+
+    class Handoff(StaticRelease):
+        def do_GET(self):
+            if self.path == '/sw.js':
+                installing.set()
+                allow_install.wait(20)
+            # Delay execution of the new page's module until the worker claims it.
+            if self.path == '/?lang=de' and not allow_app.is_set():
+                page = (root / 'index.html').read_bytes().replace(b'<script type="module" src="js/app.js">',
+                    b'<script defer src="/defer-for-test.js"></script><script type="module" src="js/app.js">')
+                self.reply('text/html', page)
+            elif self.path == '/defer-for-test.js' and not self.server.offline:
+                deferred.set()
+                allow_app.wait(20)
+                self.reply('text/javascript', b'')
+            else:
+                super().do_GET()
+
+        def reply(self, mime, body):
+            self.send_response_only(200)
+            self.send_header('Content-Type', mime)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with serve(root, Handoff) as (server, origin), browser.new_context() as context:
+        page = context.new_page()
+        try:
+            page.goto(origin + '/?lang=en', wait_until='domcontentloaded')
+            expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true')
+            assert installing.wait(10)
+            page.locator('#language').select_option('de', no_wait_after=True)
+            assert deferred.wait(10)
+            allow_install.set()
+            page.wait_for_function('navigator.serviceWorker.controller !== null')
+            assert page.locator('#workspace').get_attribute('data-boot') is None
+            assert page.evaluate("performance.getEntriesByType('navigation')[0].workerStart") == 0
+        finally:
+            allow_install.set()
+            allow_app.set()
+        expect(page.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=30000)
+        assert page.evaluate(READ_MARKER, [CACHE, MARKER, 15000])
+        context.set_offline(True)
+        server.offline = True
+        cdp = context.new_cdp_session(page)
+        cdp.send('Network.clearBrowserCache')
+        cdp.detach()
+        page.close()
+        reopened = context.new_page()
+        reopened.goto(origin + '/?lang=de', wait_until='domcontentloaded')
+        expect(reopened.locator('#workspace')).to_have_attribute('data-ready', 'true', timeout=30000)
+        expect(reopened.locator('html')).to_have_attribute('lang', 'de')
+        print('Language navigation claimed before module execution reopened offline in German.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('release', type=Path, help='packaged release directory')
@@ -332,6 +389,7 @@ def main():
         results = [run_case(browser, root, manifest, default_year, case, args.negative_control) for case in CASES]
         if not args.negative_control:
             check_late_tiles(browser, root)
+            check_language_handoff(browser, root)
     print(f"Chrome {version} · release {manifest['snapshot']}")
     if args.access_log:
         report = {'chrome': version, 'snapshot': manifest['snapshot'], 'cases': results}

@@ -885,7 +885,9 @@ const initialized = init();
 
 // The first navigation and its early resources precede service-worker control.
 if ('serviceWorker' in navigator && window.isSecureContext) {
-  const firstVisit = !navigator.serviceWorker.controller && location.pathname === '/';
+  // A worker can claim this page after its navigation but before the module starts.
+  const navigation = performance.getEntriesByType('navigation')[0];
+  const firstVisit = location.pathname === '/' && (!navigator.serviceWorker.controller || navigation?.workerStart === 0);
   window.addEventListener('load', async () => {
     try {
       await navigator.serviceWorker.register('/sw.js');
