@@ -262,6 +262,19 @@ kbd { font: 12px var(--mono); border: 1px solid var(--rule-edge, #c8d1c5); borde
 .source-grid a { color: var(--link, #24695f); font-weight: 650; text-underline-offset: 3px; }
 @media (min-width: 1500px) { .workspace { grid-template-columns: minmax(0, 1fr) 400px; } }
 @media (max-width: 1100px) { .search-label { display: none; } }
+/* Long translated labels and enlarged system text need the compact header before the phone layout. */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .topbar { height: 118px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 64px 54px; gap: 0 10px; padding: 0 14px; }
+  .brand { grid-column: 1; grid-row: 1; gap: 6px; }
+  .brand strong { font-size: clamp(14px, 2.4vw, 18px); }
+  .brand small { font-size: 9px; letter-spacing: .12em; }
+  .brand-mark { transform: scale(.8); margin-inline-end: -4px; }
+  .views { grid-column: 1 / -1; grid-row: 2; justify-content: stretch; gap: 6px; }
+  .views button { flex: 1; min-width: 0; padding-inline: 4px; font-size: 12.5px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+  .header-tools { grid-column: 2; grid-row: 1; gap: 4px; }
+  .header-tools .text-button { min-width: 44px; padding-inline: 5px; white-space: normal; overflow-wrap: anywhere; }
+  .language-select { min-width: 44px; max-width: 5.5em; }
+}
 @media (max-width: 920px) {
   .topbar { gap: 10px; padding: 0 14px; }
   .views { gap: 8px; }

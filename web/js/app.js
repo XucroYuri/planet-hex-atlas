@@ -408,9 +408,15 @@ function setPlaying(playing) {
       scheduleNext();
     }, 540);
   }
-  if (!observations.ready(state.year)) void changeYear(state.year).then(scheduleNext);
-  else if (state.year === last) void changeYear(atlas.years[0]).then(scheduleNext);
-  else scheduleNext();
+  const start = () => {
+    if (playback !== run) return;
+    if (state.year === last) void changeYear(atlas.years[0]).then(scheduleNext);
+    else scheduleNext();
+  };
+  if (!observations.ready(state.year)) void changeYear(state.year).then(() => {
+    if (playback === run) start();
+  });
+  else start();
 }
 
 function changeTabs(mode) {

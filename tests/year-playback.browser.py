@@ -92,12 +92,10 @@ class Timeline:
 
     async def playing(self):
         await expect(self.play).to_have_accessible_name(self.pause_name)
-        await expect(self.page.locator('#inspector')).to_have_attribute('aria-live', 'off')
 
     async def stopped(self):
         await expect(self.play).to_have_accessible_name(self.playback_name)
         await expect(self.play).not_to_have_accessible_name(self.pause_name)
-        await expect(self.page.locator('#inspector')).to_have_attribute('aria-live', 'polite')
 
     async def stayed_at(self, year, message):
         actual = await self.slider.input_value()
@@ -217,6 +215,33 @@ async def replay_retry(ui):
         await ui.stopped()
 
 
+async def announce(ui):
+    # A playing timeline keeps the year output live without queuing every redrawn profile.
+    inspector = ui.page.locator('#inspector')
+    await expect(inspector).to_have_attribute('aria-live', 'polite')
+    await ui.play.press('Enter')
+    await ui.playing()
+    await expect(inspector).to_have_attribute('aria-live', 'off')
+    await ui.play.press('Enter')
+    await ui.stopped()
+    await expect(inspector).to_have_attribute('aria-live', 'polite')
+
+
+async def last_unloaded(ui):
+    # Playing while the final year is still arriving must wait for it, then restart from the first year.
+    async with hold_year(ui.page, ui.last) as (requested, release):
+        await ui.jump.fill(str(ui.last))
+        await ui.jump.press('Enter')
+        await asyncio.wait_for(requested.wait(), timeout=10)
+        await ui.play.click()
+        await ui.playing()
+        await release()
+        await ui.loaded(ui.first)
+        await ui.playing()
+        await ui.tick(BEAT + FRAME)
+        await ui.loaded(ui.first + 1)
+
+
 async def next_pending(ui, requested):
     await ui.play.press('Space')
     await ui.playing()
@@ -307,6 +332,8 @@ CHECKS = {
     'replay-retry': replay_retry,
     'cold-dwell': cold_dwell,
     'warm-resume': warm_resume,
+    'announce': announce,
+    'last-unloaded': last_unloaded,
     'pause': lambda ui: interrupt(ui, 'pause'),
     'type': lambda ui: interrupt(ui, 'type'),
     'dialog': lambda ui: interrupt(ui, 'dialog'),

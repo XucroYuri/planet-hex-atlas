@@ -18,7 +18,8 @@ export function createObservationStore(readAsset, firstYear, lastYear) {
     entry.rows = rows;
     if (++loadedCount <= 8) return;
     for (const [oldest, candidate] of annual) {
-      if (candidate.rows) {
+      // The displayed year must survive the look-ahead read that it started.
+      if (candidate.rows && oldest !== mostRecentYear) {
         annual.delete(oldest);
         loadedCount--;
         break;
@@ -55,7 +56,8 @@ export function createObservationStore(readAsset, firstYear, lastYear) {
         throw error;
       });
       entry.request = Promise.race([fetched, fromHistory]);
-      touch(year, entry);
+      // A read ahead stays a read ahead until the map displays the year.
+      annual.set(year, entry);
       return entry.request;
     },
     async ensureHistory() {
