@@ -16,9 +16,11 @@ function serviceWorker(storageError) {
     return url.pathname + url.search;
   };
   const cache = {
-    match: async request => {
+    match: async (request, options) => {
       if (storageError === 'match') throw new Error('unavailable');
-      return entries.get(key(request))?.clone();
+      const path = key(request);
+      const found = options?.ignoreSearch ? [...entries.keys()].find(k => k.split('?')[0] === path.split('?')[0]) : path;
+      return entries.get(found)?.clone();
     },
     put: async (request, response) => {
       if (storageError === 'put') throw new Error('quota exceeded');
@@ -85,6 +87,8 @@ test('all online root shortcuts refresh a single offline shell without aliasing 
     const worker = serviceWorker();
     worker.entries.set('/?legacy', doc('old cached query'));
     assert.equal(await (await worker.get('/?legacy', 'navigate')).text(), 'old cached query');
+    assert.equal(await (await worker.get('/?mode=sources', 'navigate')).text(), 'old cached query');
+    await assert.rejects(worker.get('/release.json?legacy', 'navigate'), /offline/);
     for (const [version, entry] of [first, second].entries()) {
       worker.network.set(entry, doc(`v${version}`));
       await worker.get(entry, 'navigate');

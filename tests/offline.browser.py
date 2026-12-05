@@ -52,6 +52,28 @@ def main(url):
         expect(reopened.locator('html')).to_have_attribute('lang', 'en')
         expect(reopened.locator('#overlay-title')).to_have_text('Data sources and methods')
         expect(reopened.locator('#overlay .source-grid article').first).to_be_visible()
+        # Recreate an upgraded profile with a query-only root cached by the earlier worker.
+        reopened.evaluate('''async () => {
+          const cache = await caches.open('orbis-atlas-v1');
+          const shell = await cache.match('/');
+          await cache.put('/?lang=en', shell);
+          await cache.delete('/');
+          await cache.delete('/release.json');
+        }''')
+        reopened.goto(url + '?mode=sources', wait_until='domcontentloaded', timeout=20000)
+        ready(reopened)
+        expect(reopened.locator('html')).to_have_attribute('lang', 'zh-CN')
+        expect(reopened.locator('#overlay-title')).to_have_text('数据来源与方法')
+        expect(reopened.locator('#overlay .source-grid article').first).to_be_visible()
+        expect(reopened.locator('[data-build]')).to_have_text(release['snapshot'])
+        expect(reopened.locator('[data-citation-text]')).to_contain_text(release['snapshot'])
+        # A newer deployment's manifest must not label the already cached older page.
+        reopened.evaluate('''async () => (await caches.open('orbis-atlas-v1')).put('/release.json',
+          Response.json({snapshot:'0000000000000000',builtAt:'2001-01-01',previous:'different'}))''')
+        reopened.reload(wait_until='domcontentloaded')
+        ready(reopened)
+        expect(reopened.locator('[data-citation-text]')).to_contain_text(release['snapshot'])
+        expect(reopened.locator('[data-build]')).to_have_text(release['snapshot'])
         context.set_offline(False)
         assert not errors, errors[:3]
         browser.close()

@@ -8,10 +8,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+function isRootShell(response) {
+  return response?.ok && !response.redirected && response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'text/html';
+}
+
 async function fetchCached(request, { immutable = false, useShell = false, rootNavigation = false }) {
   // Cache Storage may be unavailable or full even when the network works.
   const cache = await caches.open(CACHE).catch(() => null);
-  const match = url => cache?.match(url).catch(() => undefined);
+  const match = (url, options) => cache?.match(url, options).catch(() => undefined);
   if (immutable) {
     const hit = await match(request);
     if (hit) return hit;
@@ -19,8 +23,7 @@ async function fetchCached(request, { immutable = false, useShell = false, rootN
   try {
     const response = await fetch(request);
     // The static root serves one shell. Language, year and shortcuts are interpreted by the app.
-    const html = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'text/html';
-    if (response.ok && (!rootNavigation || html && !response.redirected)) {
+    if (response.ok && (!rootNavigation || isRootShell(response))) {
       await cache?.put(rootNavigation ? '/' : request, response.clone()).catch(() => {});
     }
     return response;
@@ -30,6 +33,11 @@ async function fetchCached(request, { immutable = false, useShell = false, rootN
       const fallback = rootNavigation ? await match('/') ?? await match(request)
         : await match(request) ?? (useShell ? await match('/') : undefined);
       if (fallback) return fallback;
+      if (rootNavigation) {
+        // Older workers may only have cached /?lang=… before this worker took control.
+        const legacy = await match('/', { ignoreSearch: true });
+        if (isRootShell(legacy)) return legacy;
+      }
     }
     throw error;
   }
