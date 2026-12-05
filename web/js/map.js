@@ -215,7 +215,12 @@ export class AtlasMap {
     this.selected = selected;
     this.repaint();
   }
-  setOptions(options) { this.options = options; this.globe.invalidate(); this.repaint(); }
+  setOptions(options) {
+    if (this.options.grid !== options.grid) this.globe.invalidate();
+    // The caller edits its options in place. Keep the last applied grid value for comparison.
+    this.options = { ...options };
+    this.repaint();
+  }
 
   measure() {
     const width = this.canvas.clientWidth;
@@ -699,10 +704,13 @@ export class AtlasMap {
     };
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
+      this.onInput?.();
       this.zoom(Math.exp(-clamp(e.deltaY * (e.deltaMode === 1 ? 13 : 1), -200, 200) * .0028), ...at(e));
     }, { passive: false });
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      this.onInput?.();
+      this.pick = null;
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, at(e));
       if (pointers.size === 1) this.moved = 0;
@@ -744,7 +752,7 @@ export class AtlasMap {
         '+': () => this.zoom(1.45), '=': () => this.zoom(1.45), '-': () => this.zoom(1 / 1.45),
         Home: () => this.world(), Enter: () => void this.selectAt(this.width / 2, this.height / 2),
       }[e.key];
-      if (action) { e.preventDefault(); action(); }
+      if (action) { e.preventDefault(); this.onInput?.(); action(); }
     });
   }
 }

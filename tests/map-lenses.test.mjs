@@ -86,3 +86,44 @@ test('scheduled rescaling invalidates the globe and leaves subsequently selected
     assert.equal(recolors.length, recorded + 1);
   }
 });
+
+test('display options repaint every time and invalidate the globe texture only when the grid changes', () => {
+  for (const projection of ['globe', 'flat']) {
+    const { map } = mapWithTiles();
+    map.projection = projection;
+    map.options = { grid: true, labels: true, art: true, sites: new Set() };
+    const classifier = map.setLens(population);
+    let invalidations = 0;
+    let repaints = 0;
+    map.globe.invalidate = () => { invalidations++; };
+    map.repaint = () => { repaints++; };
+    function apply(options, gridChanged) {
+      const before = invalidations;
+      const frames = repaints;
+      map.setOptions(options);
+      assert.equal(invalidations - before, Number(gridChanged));
+      assert.equal(repaints - frames, 1);
+      assert.deepEqual(map.options, options);
+      assert.strictEqual(map.classifier, classifier);
+    }
+
+    // The UI reuses its options object and mutates both booleans and the site set in place.
+    const options = { ...map.options, sites: new Set() };
+    apply(options, false);
+    for (const key of ['labels', 'art', 'grid']) {
+      for (const enabled of [false, true]) {
+        options[key] = enabled;
+        apply(options, key === 'grid');
+        apply(options, false);
+      }
+    }
+    options.sites.add(0);
+    apply(options, false);
+    options.sites.clear();
+    apply(options, false);
+    const replacement = { ...options, grid: false, sites: new Set([1, 3]) };
+    apply(replacement, true);
+    replacement.grid = true;
+    apply(replacement, true);
+  }
+});
