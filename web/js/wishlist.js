@@ -41,7 +41,7 @@ export function renderWishlist(host,ctx) {
     const selected=host.querySelector('select').value;
     host.querySelector('.coverage-grid').innerHTML=backlog.filter(([key])=>selected==='all'||key===selected).map(([key,zh,en,nowZh,nowEn,nextZh,nextEn,source,url])=>{
       const [,gz,ge]=groups.find(([id])=>id===key);
-      return `<article><div data-kind>${esc(t(gz,ge))}</div><h3>${esc(t(zh,en))}</h3><p>${esc(t(nowZh,nowEn))}</p><p>${esc(t(nextZh,nextEn))}</p><a href="${url}" target="_blank" rel="noopener">${esc(source)} ↗</a></article>`;
+      return `<article><div data-kind>${esc(t(gz,ge))}</div><h3>${esc(t(zh,en))}</h3><p>${esc(t(nowZh,nowEn))}</p><p>${esc(t(nextZh,nextEn))}</p><a href="${url}" target="_blank" rel="noopener">${htmlText(source)} ↗</a></article>`;
     }).join('');
   };
   host.querySelector('select').onchange=draw; draw();

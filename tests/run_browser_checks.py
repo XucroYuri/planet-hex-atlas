@@ -16,7 +16,7 @@ DEFAULT_CHECKS = ['year-load.browser.py', 'map-focus.browser.py', 'resilience.br
                   'research-navigation.browser.py', 'experiment-undo.browser.py', 'standard-compare.browser.py',
                   'shell-theme.browser.py', 'workbench-theme.browser.py', 'research-theme.browser.py',
                   'offline.browser.py', 'profile-navigation.browser.py', 'profile-continuity.browser.py',
-                  'map-feedback.browser.py', 'map-hover.browser.py', 'search.browser.py']
+                  'map-feedback.browser.py', 'map-hover.browser.py', 'search.browser.py', 'language-quality.browser.py']
 
 
 class StaticFiles(SimpleHTTPRequestHandler):

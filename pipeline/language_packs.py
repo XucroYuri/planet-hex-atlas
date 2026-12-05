@@ -38,6 +38,15 @@ QUOTED = r'''(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")'''
 PAIR = re.compile(fr'(?P<zh>{QUOTED})\s*,\s*(?:en\s*:\s*)?(?P<en>{QUOTED})')
 HAN = re.compile(r'[\u3400-\u9fff]')
 TOKENS = re.compile(r'(\{[A-Za-z][A-Za-z0-9_]*\})')
+REPEATED_PHRASE = re.compile(r'(.{1,48}?)\1{5,}')
+
+
+def checked_translation(english, value):
+    """Fall back on a model loop, preserving repeats present in the source and non-word notation."""
+    for match in REPEATED_PHRASE.finditer(value):
+        if len(match[0]) >= 20 and any(c.isalpha() for c in match[1]) and match[0] not in english:
+            return english
+    return value
 
 
 def dictionaries():
@@ -46,7 +55,7 @@ def dictionaries():
     base = {row[0]: row[1] for row in authored if len(row)>1}
     studio = {'更多研究':'Research','研究档案':'Research archive','观测数据加载中':'Loading observations', '重试':'Retry'}
     def pair(zh,en):
-        if isinstance(zh,str) and isinstance(en,str) and HAN.search(zh) and not HAN.search(en) and en.strip():
+        if isinstance(zh,str) and isinstance(en,str) and HAN.search(zh) and not HAN.search(en) and en.strip() and not re.match(r'https?://', en.strip(), re.I):
             studio[zh] = en
     for name in RESEARCH:
         p=ROOT/'web/js'/f'{name}.js'
@@ -71,11 +80,49 @@ def dictionaries():
 def locale_overrides():
     with (ROOT / 'pipeline/locale_overrides.tsv').open(encoding='utf-8', newline='') as source:
         rows = csv.DictReader(source, delimiter='\t')
-        return {row.pop('locale'): row for row in rows}
+        overrides = {row.pop('locale'): row for row in rows}
+    for path in sorted((ROOT / 'pipeline/locale_corrections').glob('*.json')):
+        entries = overrides.setdefault(path.stem, {})
+        corrections = json.loads(path.read_text(encoding='utf-8'))
+        if entries.keys() & corrections.keys():
+            raise ValueError(f'Duplicate override in {path.name}')
+        entries.update(corrections)
+    return overrides
 
 
 def split_text(text):
     return [part for part in TOKENS.split(text) if part]
+
+
+def compiled_entries(language, rows, cache, overrides, traditional=None):
+    unknown = overrides.keys() - rows.keys()
+    if unknown:
+        raise ValueError(f'Unknown {language} overrides: {sorted(unknown)}')
+    translated = {}
+    for zh, en in rows.items():
+        if zh in overrides:
+            value = overrides[zh]
+        elif language == 'zh-TW':
+            value = traditional.convert(zh)
+        elif language == 'zh-CN':
+            value = zh
+        elif language == 'en':
+            value = en
+        else:
+            pieces = []
+            for part in split_text(en):
+                text = part.strip()
+                if TOKENS.fullmatch(part) or text not in cache:
+                    pieces.append(part)
+                else:
+                    pieces.append((' ' if part.startswith(' ') else '') + cache[text] + (' ' if part.endswith(' ') else ''))
+            value = checked_translation(en, ''.join(pieces))
+        if language in BRAND and zh in ('寰宇图志', '寰宇图志 · Orbis Atlas'):
+            value = BRAND[language]
+        if not value.strip() or sorted(TOKENS.findall(value)) != sorted(TOKENS.findall(en)):
+            raise ValueError((language, zh, en, value))
+        translated[zh] = value
+    return translated
 
 
 def translate(model, spm, language, strings, cache):
@@ -94,7 +141,7 @@ def translate(model, spm, language, strings, cache):
         for text,item in zip(batch,result,strict=True):
             pieces=item.hypotheses[0]
             translated=spm.decode(pieces[1:] if pieces[:1]==target else pieces).strip()
-            cache[text]=translated or text
+            cache[text]=checked_translation(text, translated) if translated else text
 
 
 def main():
@@ -119,22 +166,7 @@ def main():
         if language not in ('zh-TW','en','zh-CN'):
             translate(args.model,spm,language,(en for zh,en in rows.items() if zh not in overrides.get(language, {})),cache)
             local_cache.write_text(json.dumps(cache,ensure_ascii=False))
-        translated={}
-        for zh,en in rows.items():
-            if zh in overrides.get(language, {}):value=overrides[language][zh]
-            elif language=='zh-TW':value=traditional.convert(zh)
-            elif language=='zh-CN':value=zh
-            elif language=='en':value=en
-            else:
-                pieces=[]
-                for part in split_text(en):
-                    if TOKENS.fullmatch(part) or part.strip() not in cache:pieces.append(part);continue
-                    pieces.append((' ' if part.startswith(' ') else '') + cache[part.strip()] + (' ' if part.endswith(' ') else ''))
-                value=''.join(pieces)
-            if language in BRAND and zh in ('寰宇图志', '寰宇图志 · Orbis Atlas'):
-                value = BRAND[language]
-            if sorted(TOKENS.findall(value))!=sorted(TOKENS.findall(en)) and language!='zh-TW':raise ValueError((language,en,value))
-            translated[zh]=value
+        translated = compiled_entries(language, rows, cache, overrides.get(language, {}), traditional)
         document={'locale':language,'method':'OpenCC' if language=='zh-TW' else 'M2M100 offline translation',
                   'model':MODEL,'entries':translated,'englishHash':hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()}
         if language in overrides: document['overrideKeys'] = list(overrides[language])
